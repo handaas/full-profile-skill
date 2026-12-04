@@ -1,4 +1,4 @@
 interface:
-  display_name: "企业全维度画像报告"
-  short_description: "聚合多维度数据，全维度综合画像，产出带置信度的场景化评分报告（雷达图+综合评分）。"
-  default_prompt: "使用 $full-profile-report 生成「企业名称」的企业全维度画像报告：聚合相关维度数据，产出 HTML + Markdown + JSON 报告。"
+  display_name: "企业全维度画像报告与汇报PPT"
+  short_description: "直连 8 大 MCP 维度，产出企业全维度 9 页汇报 PPT、6-Sheet 核查台账 Excel、驾驶舱 HTML 及标准报告。"
+  default_prompt: "使用 $full-profile-report 对「企业名称」做全维度画像梳理，产出 9 页汇报 PPT、6-Sheet Excel、驾驶舱 HTML 与三件套。"

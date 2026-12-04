@@ -19,6 +19,11 @@ from typing import Any, Dict, List, Mapping, Optional
 
 import mcp_orchestration as orch
 import cross_analysis as xa
+from full_profile_model import build_full_profile_model
+from fullprof_hygiene import clean_full_profile_data
+from fullprof_forensics import build_fullprof_forensics
+from fullprof_conclusions import synthesize_fullprof_conclusions
+from fullprof_cross_probe import probe_group_contagion_and_synergy
 from cross_analysis import (
     _pick,
     _i,
@@ -501,11 +506,13 @@ def apply_content_review(
 def build_direct_payload(
     enterprise: str, keyword_type: str, *, dry_run: bool, skills_root: str,
     max_pages: Optional[int] = None, calls: Any = None,
+    deep_probe: bool = False, probe_top: int = 10,
 ) -> Dict[str, Any]:
     data = orch.collect_direct(
         enterprise, keyword_type, dry_run=dry_run, skills_root=skills_root,
         detail_max_pages=max_pages,
     )
+    data, data_hygiene = clean_full_profile_data(data)
     meta = data.get("_meta") or {}
     evidence = calls
     if evidence is None:
@@ -959,11 +966,28 @@ def build_direct_payload(
                 "如需更多明细页，请先规划所需结论与数据维度，再用 --max-pages N 明确页数预算；"
                 "若预算不足以支撑关键结论，必须说明证据缺口与预计所需额外页数，不得悄悄降级结论或扩大计费范围。"
             )
-            report["abstract"] += budget_note
-            report["summary"] += budget_note
             report["caliber"]["limit"] += budget_note
         for note in (meta.get("schema_limited") or {}).values():
-            report["abstract"] += note
-            report["summary"] += note
             report["caliber"]["limit"] += note
-    return apply_content_review(report, evidence)
+    reviewed = apply_content_review(report, evidence)
+    reviewed.setdefault("data_source", {})["data_hygiene"] = data_hygiene
+    reviewed["data_source"]["enabled_modules"] = {"deep_probe_enabled": bool(deep_probe)}
+    fp_model = build_full_profile_model(reviewed, dry_run=dry_run)
+    reviewed.setdefault("core_analysis", {})["full_profile"] = fp_model
+    probe_res: Optional[Dict[str, Any]] = None
+    if (not dry_run) and deep_probe and probe_top > 0 and subject_confirmed:
+        sh_raw = (data.get("enterprise") or {}).get("holders") if isinstance(data.get("enterprise"), Mapping) else []
+        probe_res = probe_group_contagion_and_synergy(
+            canon,
+            _investments(data) or fp_model.get("investments") or [],
+            sh_raw or fp_model.get("shareholders") or [],
+            max_entities=probe_top,
+        )
+    reviewed["core_analysis"]["fullprof_forensics"] = build_fullprof_forensics(
+        reviewed,
+        model=fp_model,
+        probe_result=probe_res,
+        dry_run=dry_run,
+        deep_probe_enabled=bool(deep_probe),
+    )
+    return synthesize_fullprof_conclusions(reviewed)

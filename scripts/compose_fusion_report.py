@@ -28,25 +28,75 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import re
 import sys
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from common import json_dumps, print_json
 from semantic_review import prepare_draft
 from render_report import render_html, render_markdown, html_to_pdf
+from full_profile_model import build_full_profile_model
+from fullprof_forensics import build_fullprof_forensics
+from deliver_full_deck import build_full_deck
+from deliver_full_workbook import build_full_workbook
+from deliver_full_cockpit import write_full_cockpit_html
 
 SKILLS_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
+def _safe_filename(name: str) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|\s]+', "_", str(name or "").strip()).strip("_")
+    return (cleaned or "目标企业")[:40]
+
+
+def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> List[Dict[str, str]]:
+    """Produce Executive PPTX Deck, Multi-Sheet Workbook & 360 Cockpit HTML."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    subject = payload.get("subject") or {}
+    ds = payload.get("data_source") or {}
+    en = ds.get("enabled_modules") or {}
+    deep_on = bool(en.get("deep_probe_enabled", True))
+    core = payload.setdefault("core_analysis", {})
+    if "full_profile" not in core:
+        core["full_profile"] = build_full_profile_model(payload, dry_run=bool(ds.get("dry_run")))
+    if "fullprof_forensics" not in core:
+        core["fullprof_forensics"] = build_fullprof_forensics(
+            payload, model=core["full_profile"], dry_run=bool(ds.get("dry_run")), deep_probe_enabled=deep_on
+        )
+    safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or "目标企业"))
+    pptx_path = out_dir / f"企业全维度画像汇报_{safe_name}.pptx"
+    xlsx_path = out_dir / f"企业全维度画像核查台账_{safe_name}.xlsx"
+    html_path = out_dir / f"企业全维度画像驾驶舱_{safe_name}.html"
+    build_full_deck(payload, pptx_path)
+    build_full_workbook(payload, xlsx_path)
+    write_full_cockpit_html(payload, html_path)
+    deliverables = [
+        {"kind": "pptx", "title": "企业全维度画像汇报简报（16:9 PPT）", "path": str(pptx_path)},
+        {"kind": "xlsx", "title": "企业全维度画像核查台账（Excel）", "path": str(xlsx_path)},
+        {"kind": "cockpit_html", "title": "企业全维度画像驾驶舱（HTML）", "path": str(html_path)},
+    ]
+    payload["deliverables"] = deliverables
+    return deliverables
+
+
 def _emit(payload: Dict[str, Any], args: argparse.Namespace) -> None:
-    """Write JSON + optional HTML + Markdown output."""
+    """Write JSON + optional HTML + Markdown + deliverables output."""
     payload = prepare_draft(payload)
+
+    if not getattr(args, "no_deliverables", False):
+        deliv_dir = None
+        if args.report_output:
+            deliv_dir = pathlib.Path(args.report_output).expanduser().parent
+        elif args.output:
+            deliv_dir = pathlib.Path(args.output).expanduser().parent
+        if deliv_dir is not None:
+            generate_deliverables(payload, deliv_dir)
 
     if args.output:
         out = pathlib.Path(args.output).expanduser()
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json_dumps(payload, pretty=True), encoding="utf-8")
-        print_json({"ok": True, "json": str(out), "dry_run": args.dry_run})
+        print_json({"ok": True, "json": str(out), "dry_run": args.dry_run, "deliverables": payload.get("deliverables", [])})
     else:
         print_json(payload)
     if args.report_output:
@@ -71,6 +121,8 @@ def main() -> None:
     parser.add_argument("--max-pages", type=int, default=None,
                         help="每个分页明细接口最多请求的页数（正整数，默认 1 页）；每页均计费，先规划结论与数据维度再定预算")
     parser.add_argument("--dry-run", action="store_true", help="不调真实 MCP，读缓存报告做交叉分析")
+    parser.add_argument("--probe-top", type=int, default=10, help="L4跨风险/招投标MCP深挖前N家子公司/关联方风险传导与商业协同（默认10）")
+    parser.add_argument("--no-deep-probe", action="store_true", help="禁用L4集团子公司风险传导与招采协同穿透（交付物自动隐藏对应板块）")
     parser.add_argument("--no-direct-mcp", action="store_true", help="禁用多 MCP 直连，改用旧融合引擎聚合原子报告")
     parser.add_argument("--reports-dir", help="[旧模式] 读取已有原子报告 JSON 的目录")
     parser.add_argument("--skills-dir", help="[旧模式] 运行各原子 skill 生成报告")
@@ -78,6 +130,7 @@ def main() -> None:
     parser.add_argument("--output", help="输出 JSON 路径")
     parser.add_argument("--report-output", help="同时输出 HTML + Markdown")
     parser.add_argument("--pdf-output", help="额外输出 PDF 报告（.pdf）；需要 Playwright + Chromium")
+    parser.add_argument("--no-deliverables", action="store_true", help="跳过生成全维度 PPT、6-Sheet Excel 与驾驶舱 HTML")
     args = parser.parse_args()
 
     if args.max_pages is not None and (args.max_pages < 1):
@@ -88,7 +141,15 @@ def main() -> None:
     if use_direct:
         print(f"模式: 直连多 MCP 交叉分析（{'dry-run 缓存' if args.dry_run else '真实查询'}）", file=sys.stderr)
         from compose_direct import build_direct_payload
-        payload = build_direct_payload(args.enterprise, args.keyword_type, dry_run=args.dry_run, skills_root=str(SKILLS_ROOT), max_pages=args.max_pages)
+        payload = build_direct_payload(
+            args.enterprise,
+            args.keyword_type,
+            dry_run=args.dry_run,
+            skills_root=str(SKILLS_ROOT),
+            max_pages=args.max_pages,
+            deep_probe=not args.no_deep_probe,
+            probe_top=max(0, args.probe_top),
+        )
         _emit(payload, args)
         return
 

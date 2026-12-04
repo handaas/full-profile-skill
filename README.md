@@ -215,6 +215,20 @@ python scripts/compose_fusion_report.py \
 
 HTML 打开时先显示生成期内嵌的静态 SVG 图表，无需 JavaScript；允许 JavaScript 时再以 ECharts 增强 tooltip、图例等交互，交互失败仍保留静态图表。静态优先渲染不保证会剥离 SVG / 图片或只展示 HTML 源码的平台能显示图表。
 
+<!-- DOMAIN_DELIVERABLES_README_DOC -->
+### 领域原生交付物（Multi-Format Deliverables）
+
+除标准 `report.html` / `report.md` / `report.json` 外，默认还在同一输出目录自动生成贴合本领域工作流的高价值交付件：
+
+| 文件 | 说明 |
+| --- | --- |
+| `企业全维度画像汇报_<主体>.pptx` | 9 页 16:9 汇报 PPT（封面 / 全景覆盖与边界 / 工商股权 / 知识产权 / 经营与标讯 / 7 类司法计数 / 舆情与上云触点 / 证据缺口 / 核验建议），修复 UInt32 `axId` 通过 OOXML 校验 |
+| `企业全维度画像核查台账_<主体>.xlsx` | 6-Sheet 核查台账（全维度总览与边界 / 工商与股权投资 / 知识产权与创新 / 经营招投标与舆情 / 风险与司法核验 / 证据缺口与核查清单） |
+| `企业全维度画像驾驶舱_<主体>.html` | 纯离线交互全维度驾驶舱（各域客观事实对比 + 7 类司法分列 + 覆盖率 `<svg>` 保底），零外部 CDN |
+
+- 依赖扩展：`openpyxl`、`python-pptx`；可在命令行附加 `--no-deliverables` 仅输出基础 HTML/MD/JSON。
+- **核验与边界**：不合成主观综合总分；7 类司法风险独立计次；缺失维度如实保留边界说明，不将低覆盖推断为低风险。
+
 ### 重渲染已有 JSON
 
 ```bash
