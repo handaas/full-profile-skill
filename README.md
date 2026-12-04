@@ -192,7 +192,7 @@ python scripts/compose_fusion_report.py \
   --pdf-output output/report.pdf
 ```
 
-同时产出四个文件：
+同时产出以下文件：
 
 | 文件 | 说明 |
 | --- | --- |
@@ -200,6 +200,9 @@ python scripts/compose_fusion_report.py \
 | `output/report.md` | Markdown 格式，适合放入 Wiki / 文档系统 |
 | `output/report.json` | 结构化原始数据，含各维度评分与证据 |
 | `output/report.pdf` | 打印友好版，需安装 Playwright；含图表的生成另需 Node.js |
+| `output/企业全维度画像汇报_<主体>.pptx` | 16:9 企业全景画像汇报演示文稿，涵盖工商股权、知识产权、经营标讯、司法风险与舆情概览 |
+| `output/企业全维度画像核查台账_<主体>.xlsx` | 多工作表企业全维度核查台账，汇总各维度指标明细与待核验清单 |
+| `output/企业全维度画像驾驶舱_<主体>.html` | 离线交互企业全维度驾驶舱，展示各维度客观事实与司法风险分项概览，浏览器直接打开 |
 
 ### 聚合已有原子报告
 
@@ -213,21 +216,9 @@ python scripts/compose_fusion_report.py \
   --report-output output/report.html
 ```
 
+可选参数：附加 `--no-deliverables` 时仅生成基础报告（需安装 `openpyxl`、`python-pptx` 以导出 Excel 与 PPT）。
+
 HTML 打开时先显示生成期内嵌的静态 SVG 图表，无需 JavaScript；允许 JavaScript 时再以 ECharts 增强 tooltip、图例等交互，交互失败仍保留静态图表。静态优先渲染不保证会剥离 SVG / 图片或只展示 HTML 源码的平台能显示图表。
-
-<!-- DOMAIN_DELIVERABLES_README_DOC -->
-### 领域原生交付物（Multi-Format Deliverables）
-
-除标准 `report.html` / `report.md` / `report.json` 外，默认还在同一输出目录自动生成贴合本领域工作流的高价值交付件：
-
-| 文件 | 说明 |
-| --- | --- |
-| `企业全维度画像汇报_<主体>.pptx` | 9 页 16:9 汇报 PPT（封面 / 全景覆盖与边界 / 工商股权 / 知识产权 / 经营与标讯 / 7 类司法计数 / 舆情与上云触点 / 证据缺口 / 核验建议），修复 UInt32 `axId` 通过 OOXML 校验 |
-| `企业全维度画像核查台账_<主体>.xlsx` | 6-Sheet 核查台账（全维度总览与边界 / 工商与股权投资 / 知识产权与创新 / 经营招投标与舆情 / 风险与司法核验 / 证据缺口与核查清单） |
-| `企业全维度画像驾驶舱_<主体>.html` | 纯离线交互全维度驾驶舱（各域客观事实对比 + 7 类司法分列 + 覆盖率 `<svg>` 保底），零外部 CDN |
-
-- 依赖扩展：`openpyxl`、`python-pptx`；可在命令行附加 `--no-deliverables` 仅输出基础 HTML/MD/JSON。
-- **核验与边界**：不合成主观综合总分；7 类司法风险独立计次；缺失维度如实保留边界说明，不将低覆盖推断为低风险。
 
 ### 重渲染已有 JSON
 
