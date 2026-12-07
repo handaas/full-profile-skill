@@ -238,7 +238,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
             "高关注" if any(k in a for k in ("悖论", "传导", "共振", "限高", "失信")) else "中关注",
             conf, cs, "L3/L4跨域一致性格局预警",
             a,
-            "来自 8 大直连 MCP 跨域交叉体检与集团穿透",
+            "来自 8 大业务域交叉体检与集团穿透",
             "对命中的风控/舆情/子公司异常维度启动专项尽调核验，避免单维度信号误判",
         ))
 

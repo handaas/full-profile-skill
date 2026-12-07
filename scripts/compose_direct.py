@@ -922,7 +922,7 @@ def build_direct_payload(
         "metrics": metrics,
         "caliber": {
             "match_target": canon,
-            "match_type": f"全维度综合画像（直接聚合 {n_sources} 个 MCP）",
+            "match_type": f"全维度综合画像（聚合 {n_sources} 大业务域公开数据）",
             "data_scope": f"覆盖 {n_sources}/8 大数据源，{len(sections)} 个明细章节，{len(insights)} 条跨维度洞察",
             "products": [
                 "企业大数据",

@@ -182,7 +182,7 @@ def build_fullprof_forensics(
         st3 = "招采与市场触点常规分布"
     checks.append({
         "check_pair": "招投标活跃度 vs 市场/品牌触点",
-        "evidence": f"{bid_txt} ｜ {market_txt}（外贸海关/线下门店未纳入本 8 MCP 直连集，如需可联动专项 Skill）",
+        "evidence": f"{bid_txt} ｜ {market_txt}（外贸海关与线下门店未纳入本次评估范围，可按需开展专项核查）",
         "status": st3,
     })
 
@@ -230,8 +230,8 @@ def build_fullprof_forensics(
         {"domain": "6. 招投标市场", "status": hyg_doms.get("bidding", "已覆盖" if core.get("fp_bidding") else "缺口")},
         {"domain": "7. 新闻舆情", "status": hyg_doms.get("news", "已覆盖" if core.get("fp_news") else "缺口")},
         {"domain": "8. 人才招聘", "status": hyg_doms.get("recruitment", "已覆盖" if core.get("fp_recruitment") else "缺口")},
-        {"domain": "9. 资质荣誉", "status": "专项可扩展（qualification-skill）"},
-        {"domain": "10. 外贸与渠道", "status": "专项可扩展（customs/store-skill）"},
+        {"domain": "9. 资质荣誉", "status": "按需专项核查（资质证书与行政许可）"},
+        {"domain": "10. 外贸与渠道", "status": "按需专项核查（海关外贸与线下门店）"},
     ]
 
     # 2. L4 Group-level Subsidiary Risk Contagion & Commercial Synergy

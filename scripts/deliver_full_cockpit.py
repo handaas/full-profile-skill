@@ -99,7 +99,7 @@ def render_full_cockpit_html(payload: Mapping[str, Any]) -> str:
         for m in kpi_cards
     )
     disc_html = '<div class="notice">' + "".join(f'<div>• {_esc(d)}</div>' for d in model.get("disclosures") or []) + "</div>"
-    hygiene_bar = f'<div class="hygiene-bar"><strong>MCP 首步数据质检与十域完整性：</strong>{_esc(hygiene_text)}</div>' if hygiene_text else ""
+    hygiene_bar = f'<div class="hygiene-bar"><strong>十域数据核查与完整性审计：</strong>{_esc(hygiene_text)}</div>' if hygiene_text else ""
 
     # L3 10-Domain Cross-Consistency Health Check
     chk_trs = "".join(

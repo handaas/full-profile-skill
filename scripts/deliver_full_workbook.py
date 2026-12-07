@@ -147,7 +147,7 @@ def build_full_workbook(payload: Mapping[str, Any], output_path: str | pathlib.P
         m_rows.append([
             "L4 集团子公司穿透",
             f"穿透 {fk.get('probed_affiliates', 0)} 家（风险传导 {fk.get('contagion_alerts', 0)} / 招采协同 {fk.get('synergy_active', 0)}）",
-            "跨风险与招投标 MCP 集团级穿透核验",
+            "集团级司法风控与招投标穿透核验",
         ])
     r = _table(ws1, r + 1, ["指标名称", "当前值", "口径边界说明"], m_rows, [24, 30, 54], wrap_cols={3})
     ws1.cell(r, 1, "二、L3 十域交叉一致性体检").font = _SEC_FONT

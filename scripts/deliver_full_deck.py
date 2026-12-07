@@ -186,7 +186,7 @@ def build_full_deck(payload: Mapping[str, Any], output_path: str | pathlib.Path)
 
     subject_name = str(model.get("subject_name") or "目标企业")
     verdict = model.get("verdict") or {}
-    status_tag = "样例演练" if model.get("dry_run") else "真实多MCP直连"
+    status_tag = "样例演练" if model.get("dry_run") else "实时多域采集"
 
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -324,7 +324,7 @@ def build_full_deck(payload: Mapping[str, Any], output_path: str | pathlib.Path)
         _add_header(
             s9_l4,
             "L4 集团子公司风险传导与商业招采协同",
-            f"跨风险与招投标 MCP 穿透 {int(gp.get('probed_affiliates') or 0)} 家关联主体：传导关注 {int(gp.get('contagion_alerts') or 0)} 家、招采活跃 {int(gp.get('synergy_active') or 0)} 家",
+            f"集团风险与招投标深度穿透 {int(gp.get('probed_affiliates') or 0)} 家关联主体：传导关注 {int(gp.get('contagion_alerts') or 0)} 家、招采活跃 {int(gp.get('synergy_active') or 0)} 家",
             9,
             total_slides,
         )
@@ -349,8 +349,8 @@ def build_full_deck(payload: Mapping[str, Any], output_path: str | pathlib.Path)
         [
             f"汇报 PPT（本文件）：{total_slides} 页管理层汇报简报，严格遵循客观事实口径。",
             f"核查台账 Excel（.xlsx）：{sheet_desc}覆盖全维度明细与 L3 交叉体检。",
-            "全维度驾驶舱（.html）：离线 ECharts 图表 + 跨维度体检，无外链 CDN 依赖。",
-            "标准报告三件套：report.json / report.html / report.md（兼容所有回归审查工具）。",
+            "全维度画像看板（.html）：核心经营指标可视化与跨维度交叉核验。",
+            "出版级 PDF 与决策速报（.pdf / .md）：支持管理层审阅归档与即时流转。",
         ],
     )
     _add_card(
@@ -358,7 +358,7 @@ def build_full_deck(payload: Mapping[str, Any], output_path: str | pathlib.Path)
         [
             "确认主体统一社会信用代码与实际业务主体是否一致，再引用关联记录。",
             "对开庭公告、行政处罚或消极舆情条目，在核查台账第 5 张表核对文书号与日期。",
-            "如涉大额合作或投资，建议结合 due-diligence-skill 获取更深层司法穿透。",
+            "如涉大额合作或投资，建议进一步开展专项司法与股权穿透尽调。",
         ],
         fill_color=AMBER_BG,
     )
