@@ -49,7 +49,7 @@ from full_profile_model import build_full_profile_model
 from fullprof_forensics import build_fullprof_forensics
 from deliver_full_deck import build_full_deck
 from deliver_full_workbook import build_full_workbook
-from deliver_full_cockpit import write_full_cockpit_html
+from deliver_full_cockpit import render_full_cockpit_html
 
 SKILLS_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -76,14 +76,15 @@ def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> Lis
     safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or "目标企业"))
     pptx_path = out_dir / f"企业全维度画像汇报_{safe_name}.pptx"
     xlsx_path = out_dir / f"企业全维度画像核查台账_{safe_name}.xlsx"
-    html_path = out_dir / f"企业全维度画像驾驶舱_{safe_name}.html"
-    build_full_deck(payload, pptx_path)
+    html_path = out_dir / f"企业全维度画像看板_{safe_name}.html"
+    board_html = render_full_cockpit_html(payload)
+    html_path.write_text(board_html, encoding="utf-8")
+    build_full_deck(payload, pptx_path, html_text=board_html)
     build_full_workbook(payload, xlsx_path)
-    write_full_cockpit_html(payload, html_path)
     deliverables = [
         {"kind": "pptx", "title": "企业全维度画像汇报简报（16:9 PPT）", "path": str(pptx_path)},
         {"kind": "xlsx", "title": "企业全维度画像核查台账（Excel）", "path": str(xlsx_path)},
-        {"kind": "cockpit_html", "title": "企业全维度画像驾驶舱（HTML）", "path": str(html_path)},
+        {"kind": "cockpit_html", "title": "企业全维度画像看板（HTML）", "path": str(html_path)},
     ]
     payload["deliverables"] = deliverables
     return deliverables
@@ -140,7 +141,7 @@ def main() -> None:
     parser.add_argument("--output", help="输出 JSON 路径")
     parser.add_argument("--report-output", help="同时输出 HTML + Markdown")
     parser.add_argument("--pdf-output", help="额外输出 PDF 报告（.pdf）；需要 Playwright + Chromium")
-    parser.add_argument("--no-deliverables", action="store_true", help="跳过生成全维度 PPT、6-Sheet Excel 与驾驶舱 HTML")
+    parser.add_argument("--no-deliverables", action="store_true", help="跳过生成全维度 PPT、6-Sheet Excel 与交互看板 HTML")
     args = parser.parse_args()
 
     if args.max_pages is not None and (args.max_pages < 1):

@@ -112,7 +112,7 @@ def _dict_table(ws, start_row: int, title: str, rows: Sequence[Mapping[str, Any]
 
 
 def build_full_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Path) -> pathlib.Path:
-    """Write Enterprise 360 Verification Workbook (.xlsx) with L3 Cross-Consistency & Opt-In L4 Group Sheet."""
+    """Write Enterprise 360 Verification Workbook (.xlsx) with Cross-Consistency & Opt-In Group Sheet."""
     core = payload.get("core_analysis") or {}
     ds = payload.get("data_source") or {}
     en = ds.get("enabled_modules") or {}
@@ -145,12 +145,12 @@ def build_full_workbook(payload: Mapping[str, Any], output_path: str | pathlib.P
     if deep_on:
         fk = forensics.get("summary_kpis") or {}
         m_rows.append([
-            "L4 集团子公司穿透",
+            "集团子公司穿透",
             f"穿透 {fk.get('probed_affiliates', 0)} 家（风险传导 {fk.get('contagion_alerts', 0)} / 招采协同 {fk.get('synergy_active', 0)}）",
             "集团级司法风控与招投标穿透核验",
         ])
     r = _table(ws1, r + 1, ["指标名称", "当前值", "口径边界说明"], m_rows, [24, 30, 54], wrap_cols={3})
-    ws1.cell(r, 1, "二、L3 十域交叉一致性体检").font = _SEC_FONT
+    ws1.cell(r, 1, "二、十域交叉一致性体检").font = _SEC_FONT
     r = _table(
         ws1, r + 1,
         ["交叉体检维度", "客观比对事实", "健康度判定"],
@@ -215,7 +215,7 @@ def build_full_workbook(payload: Mapping[str, Any], output_path: str | pathlib.P
     _table(ws6, r6, ["核查项", "核验内容与证据边界", "核验状态"], check_rows, [20, 66, 22], wrap_cols={2})
     ws6.freeze_panes = "A5"
 
-    # Sheet 7 (Opt-in): L4 集团子公司风险传导与商业协同 — skipped completely when --no-deep-probe
+    # Sheet 7 (Opt-in): 集团子公司风险传导与商业协同 — skipped completely when deep_on=False
     if deep_on:
         ws7 = wb.create_sheet("集团子公司传导与协同")
         gp = forensics.get("group_probe") or {}
@@ -223,7 +223,7 @@ def build_full_workbook(payload: Mapping[str, Any], output_path: str | pathlib.P
         r7 = _banner(
             ws7,
             8,
-            f"{model['subject_name']} · L4 集团子公司/关联方风险传导与商业招采协同",
+            f"{model['subject_name']} · 集团子公司/关联方风险传导与商业招采协同",
             f"已穿透 {probed_n} 家核心关联主体：检出司法传导关注 {int(gp.get('contagion_alerts') or 0)} 家、招采商业协同 {int(gp.get('synergy_active') or 0)} 家。",
         )
         aff_rows = [

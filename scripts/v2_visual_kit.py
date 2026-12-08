@@ -17,7 +17,14 @@ DOMAIN_REF_BASIS = '一站式聚合工商资本、融资经营、司法风控、
 BRIEF_PREFIX = '全景画像速报'
 LAYOUT_MODE = 'standard'
 
-DOMAIN_GLOSSARY: List[Tuple[str, str]] = [('十维交叉一致性体检', '不只罗列单维数据，而是跨维核验资本规模、研发专利、中标交付、人才扩张与风控红线是否相互印证。'), ('综合裁决等级', '根据多维证据加权与红线触发状态，输出清晰的分级结论与合作/授信建议。'), ('跨域脏数据清洗', '对全部 8 域原始记录执行统一去重、格式归一与异常拦截，集中披露在「数据问题发现以及处理方式」。'), ('L4 集团协同与风险传导', '穿透主要控股子公司与关联主体，识别集团协同优势及母子公司间的债务/涉诉传导。'), ('三件套同源联动', '同步产出旗舰交互驾驶舱 HTML（支持打印 A4/PDF）、10 页高管 PPTX 与 7-Sheet 核查 Excel。'), ('按需模块直隐', '未启用的深度穿透维度在看板、PPTX 与 Excel 中自动隐藏，确保交付物干净无空壳。')]
+DOMAIN_GLOSSARY: List[Tuple[str, str]] = [
+    ('十维交叉一致性体检', '不只罗列单维数据，而是跨维核验资本规模、研发专利、中标交付、人才扩张与风控红线是否相互印证。'),
+    ('综合裁决等级', '根据多维证据加权与红线触发状态，输出清晰的分级结论与合作/授信建议。'),
+    ('跨域脏数据清洗', '对全部 8 域原始记录执行统一去重、格式归一与异常拦截，集中披露在「数据问题发现以及处理方式」。'),
+    ('集团协同与风险传导', '穿透主要控股子公司与关联主体，识别集团商业招采协同及母子公司间的债务/涉诉风险传导。'),
+    ('独立风险计数原则', '对开庭公告、限制高消费、行政处罚与经营异常等司法合规记录按独立维度分别计数，不跨类加总以避免重复叠加失真。'),
+    ('负面舆情单列核验', '负面舆情条数单独列示并提示抽样核查原文，绝不使用正面声量对冲或抵消负面风险。'),
+]
 
 _LEGACY_COPY_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (
@@ -93,6 +100,25 @@ _SKILL_META_PATTERNS = (
     (re.compile(r"(?:可提高|请使用|可通过)\s*--max-pages(?:\s*\d+|\s*参数)?(?:\s*或更高预算)?(?:\s*扩展)?", re.I), "可扩大分页采样范围"),
     (re.compile(r"--max-pages(?:\s*\d+)?", re.I), "分页采样范围"),
     (re.compile(r"（(?:招投标市场关键词检索模式|企业主体全维度分析模式)）"), ""),
+    (re.compile(r"跨\s*risk-(?:mcp|公开数据源)\s*与\s*bidding-(?:mcp|公开数据源)\s*穿透", re.I), "通过司法风控与招投标多维关联核查"),
+    (re.compile(r"(?<![A-Za-z0-9-])L[1-4]\s*/\s*L[1-4]\s*"), ""),
+    (re.compile(r"(?<![A-Za-z0-9-])L[34]\s*(?=[\u4e00-\u9fa5])"), ""),
+    (re.compile(r"(?<![A-Za-z0-9-])L([1-4])/"), r"第\1层/"),
+    (re.compile(r"(?<![A-Za-z0-9-])L[1-4](?![A-Za-z0-9-])"), ""),
+    (re.compile(r"跨源核验"), "多维交叉核验"),
+    (re.compile(r"跨源穿透"), "多维关联穿透"),
+    (re.compile(r"出版级\s*"), ""),
+    (re.compile(r"旗舰级\s*"), ""),
+    (re.compile(r"驾驶舱"), "看板"),
+    (re.compile(r"核查抓手"), "核查重点"),
+    (re.compile(r"拜访抓手"), "核查切入点"),
+    (re.compile(r"落地抓手"), "落地举措"),
+    (re.compile(r"抓手"), "切入点"),
+    (re.compile(r"强化头部客户心智占位"), "强化头部客户品牌认知与专业信任"),
+    (re.compile(r"客户心智"), "客户认知"),
+    (re.compile(r"心智"), "认知"),
+    (re.compile(r"打法"), "策略"),
+    (re.compile(r"按需模块直隐[^。；\n]*[。；]?"), ""),
 )
 
 
@@ -132,7 +158,7 @@ _HL_PATTERN = re.compile(
     r"人工核实|原件核验|现场验厂|补充核查|签署CP|提前续证|专利FTO|供应商入库|技术标前置对接|联合体投标|备选二供|降本替代|精准破冰|扩样复核|重点跟进|对标突破"
     r")"
     r"|(?P<num>"
-    r"(?:CR\d|P[012](?:/P[012])?|L[1-4](?:\s*[–-]\s*L?[1-4])?|T[1-4]|Q[1-4]|Top\s*\d+)(?:\s*[≈约]\s*\d+(?:\.\d+)?%?)?"
+    r"(?<![A-Za-z0-9-])(?:CR\d|P[012](?:/P[012])?|L[1-4](?:\s*[–-]\s*L?[1-4])?|T[1-4]|Q[1-4]|Top\s*\d+)(?![A-Za-z0-9:])(?:\s*[≈约]\s*\d+(?:\.\d+)?%?)?"
     r"|\d{4}-\d{2}-\d{2}(?:\s*[至–-]\s*\d{4}-\d{2}-\d{2})?"
     r"|\d{4}\s*[–-]\s*\d{4}"
     r"|\d{4}\s*年"
@@ -585,7 +611,7 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
         '</div><span class="v2-badge">阅读说明与术语表</span></div>'
         f'<div class="bv-gloss-grid">{gloss_items}</div>'
         '</section>'
-        f'<footer class="v2-print-footer">{_esc(target)} · {_esc(DOMAIN_NAME)}（V2 旗舰出版级打印视图） · 生成日期 {_esc(gen_at)}</footer>'
+        f'<footer class="v2-print-footer">{_esc(target)} · {_esc(DOMAIN_NAME)}（A4 打印视图） · 生成日期 {_esc(gen_at)}</footer>'
     )
     return exec_html + cal_html + issues_html, bottom_html
 
@@ -705,7 +731,7 @@ def render_domain_brief_md(payload: Mapping[str, Any]) -> str:
     lines.extend([
         "",
         "---",
-        f"注：完整交互式筛选看板、矢量图表与可编辑 Office 台账请查看同目录 `.html` 旗舰看板、`.pdf` 与 `.xlsx`/`.docx`/`.pptx` 文件（生成日期：{str(ds.get('generated_at') or '')[:10] or '-'}）。",
+        f"注：完整交互式筛选看板、矢量图表与可编辑 Office 台账请查看同目录 `.html` 交互看板、`.pdf` 与 `.xlsx`/`.docx`/`.pptx` 文件（生成日期：{str(ds.get('generated_at') or '')[:10] or '-'}）。",
     ])
     return "\n".join(lines).rstrip() + "\n"
 

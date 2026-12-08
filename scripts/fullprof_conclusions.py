@@ -105,7 +105,7 @@ def _pagination_gate(report: Mapping[str, Any]) -> Dict[str, Any]:
 
 def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = False, is_l4: bool = False) -> Tuple[str, float]:
     if is_l4:
-        return "高置信(跨源核验)", 1.0
+        return "高置信(多维交叉核验)", 1.0
     if is_stats:
         return "高置信(全量统计)", 0.95
     trunc = gate.get("truncated") or []
@@ -113,7 +113,7 @@ def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = Fal
         return f"中置信(样本{sample_n}条)", 0.85
     if trunc and sample_n > 0:
         lbl, f, t = trunc[0]
-        return f"样本观察({f}/{t}条，建议--max-pages 5)", 0.68
+        return f"样本观察({f}/{t}条，建议扩大分页采样范围)", 0.68
     if sample_n > 0:
         return f"样本观察(样本{sample_n}条)", 0.72
     return "线索观察(待补采)", 0.60
@@ -216,7 +216,7 @@ def _apply_conclusions(
             extra_bits.append(consolidated_limit_note)
         if gate["small_truncated"]:
             lbl, f, t = gate["truncated"][0]
-            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计请使用 --max-pages 5 或更高预算。"
+            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计建议扩大分页采样范围。"
             if "采样边界提示" not in str(caliber.get("limit") or ""):
                 extra_bits.append(gate_txt)
         if extra_bits:
@@ -236,7 +236,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
         conf, cs = _detail_conf(0, gate, is_stats=True)
         out.append(_mk(
             "高关注" if any(k in a for k in ("悖论", "传导", "共振", "限高", "失信")) else "中关注",
-            conf, cs, "L3/L4跨域一致性格局预警",
+            conf, cs, "跨域一致性格局预警",
             a,
             "来自 8 大业务域交叉体检与集团穿透",
             "对命中的风控/舆情/子公司异常维度启动专项尽调核验，避免单维度信号误判",
@@ -248,9 +248,9 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
         c_n = int(gp.get("contagion_alerts") or 0)
         s_n = int(gp.get("synergy_active") or 0)
         out.append(_mk(
-            "高关注" if c_n > 0 else "核心发现", conf, cs, "L4集团子公司传导与协同",
+            "高关注" if c_n > 0 else "核心发现", conf, cs, "集团子公司传导与协同",
             f"穿透 {gp.get('probed_affiliates')} 家集团子公司/关联方：司法传导关注 {c_n} 家、招采活跃协同 {s_n} 家",
-            "跨 risk-mcp 与 bidding-mcp 穿透子公司底盘",
+            "通过司法风控与招投标多维关联核查子公司底盘",
             "对传导预警子公司排查连带担保敞口，对招采活跃子公司挖掘集团联合商机",
         ))
 
@@ -258,7 +258,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     for h in highlights[:2]:
         conf, cs = _detail_conf(0, gate, is_stats=True)
         out.append(_mk(
-            "核心发现", conf, cs, "L3跨域经营亮点",
+            "核心发现", conf, cs, "跨域经营亮点",
             h,
             f"覆盖 8 大直连数据源（完整度 {((report.get('data_source') or {}).get('quality_report') or {}).get('coverage_pct', '-')}%）",
             "在 PPTX 高管汇报中突出核心资质/知产/市场亮点，同时对照证据缺口清单补齐专项核查",
@@ -267,7 +267,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
 
 
 def synthesize_fullprof_conclusions(report: Dict[str, Any]) -> Dict[str, Any]:
-    """Synthesize top ranked, numbered, confidence-tagged, actionable conclusions from L3+L4 forensics."""
+    """Synthesize top ranked, numbered, confidence-tagged, actionable conclusions from multi-domain forensics."""
     if not isinstance(report, dict) or _is_blocked_or_empty(report):
         return report
     findings = _extract_findings(report)

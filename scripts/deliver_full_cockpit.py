@@ -16,6 +16,15 @@ def _esc(val: Any) -> str:
     return html.escape("" if val is None else str(val), quote=True)
 
 
+def _short_label(name: Any, limit: int = 9) -> str:
+    s = str(name or "-").strip()
+    for suf in ("股份有限公司", "有限责任公司", "有限公司"):
+        if s.endswith(suf) and len(s) > len(suf) + 2:
+            s = s[: -len(suf)]
+            break
+    return s if len(s) <= limit else s[: limit - 1] + "…"
+
+
 def _chart_block(title: str, chart_type: str, spec: Dict[str, Any]) -> str:
     spec_json = html.escape(json.dumps(spec, ensure_ascii=False), quote=True)
     return (
@@ -34,7 +43,7 @@ def _kv_table_html(items: List[Dict[str, str]]) -> str:
 
 
 def render_full_cockpit_html(payload: Mapping[str, Any]) -> str:
-    """Render standalone offline 360 Enterprise Panorama Cockpit HTML with L3 Health Check & Opt-In L4 Group Panel."""
+    """Render standalone offline 360 Enterprise Panorama Board HTML with Cross-Consistency & Opt-In Group Panel."""
     core = payload.get("core_analysis") or {}
     ds = payload.get("data_source") or {}
     en = ds.get("enabled_modules") or {}
@@ -72,9 +81,40 @@ def render_full_cockpit_html(payload: Mapping[str, Any]) -> str:
             except ValueError:
                 vals.append(0.0)
         charts.append(
-            _chart_block("7 类独立司法与风险事件计数", "bar", {"type": "bar", "orient": "h", "names": names, "values": vals})
+            _chart_block("独立司法与风险事件计数", "bar", {"type": "bar", "orient": "h", "names": names, "values": vals})
         )
-    if not charts:
+    news_map = {str(kv.get("label") or ""): str(kv.get("value") or "") for kv in (model.get("news_kv") or [])}
+    sent_items: List[Dict[str, Any]] = []
+    for k_src, k_lbl in (("正面舆情", "正面舆情"), ("中立舆情", "中立舆情"), ("负面舆情", "负面舆情(单列核验)")):
+        raw_s = news_map.get(k_src, "").replace(",", "").strip()
+        if raw_s.isdigit():
+            v_int = int(raw_s)
+            if v_int >= 0:
+                sent_items.append({"name": k_lbl, "value": v_int})
+    if sent_items and any(x["value"] > 0 for x in sent_items):
+        charts.append(
+            _chart_block("公开舆情情感结构分布（负面单列不抵消）", "pie", {"type": "pie", "donut": True, "data": sent_items})
+        )
+    if deep_on:
+        aff_rows = [
+            a for a in ((forensics.get("group_probe") or {}).get("affiliate_rows") or [])
+            if isinstance(a, Mapping) and isinstance(a.get("bidding_total"), (int, float)) and float(a.get("bidding_total") or 0) > 0
+        ]
+        if aff_rows:
+            top_aff = sorted(aff_rows, key=lambda x: float(x.get("bidding_total") or 0), reverse=True)[:8][::-1]
+            charts.append(
+                _chart_block(
+                    "集团关联主体公开标讯分布（条）",
+                    "bar",
+                    {
+                        "type": "bar",
+                        "orient": "h",
+                        "names": [_short_label(a.get("enterprise"), 9) for a in top_aff],
+                        "values": [float(a.get("bidding_total") or 0) for a in top_aff],
+                    },
+                )
+            )
+    if len(charts) < 2:
         charts.append(
             _chart_block(
                 "章节事实覆盖度（非主观评分）",
@@ -82,13 +122,28 @@ def render_full_cockpit_html(payload: Mapping[str, Any]) -> str:
                 {"type": "gauge", "value": int(model.get("coverage_pct") or 0), "max": 100, "level": str((model.get("verdict") or {}).get("level") or "待核验")},
             )
         )
+    if len(charts) < 2:
+        dom_rows = list(forensics.get("domain_10") or [])[:8][::-1]
+        if dom_rows:
+            charts.append(
+                _chart_block(
+                    "多业务域数据覆盖概览（1=已覆盖）",
+                    "bar",
+                    {
+                        "type": "bar",
+                        "orient": "h",
+                        "names": [str(d.get("domain") or "-")[:10] for d in dom_rows],
+                        "values": [1.0 if "已覆盖" in str(d.get("status") or "") else 0.0 for d in dom_rows],
+                    },
+                )
+            )
     charts_html = f'<div class="chart-grid">{"".join(charts)}</div>'
 
     kpi_cards = list((model.get("metrics") or [])[:8])
     if deep_on:
         fk = forensics.get("summary_kpis") or {}
         kpi_cards.append({
-            "label": "L4 集团子公司穿透",
+            "label": "集团子公司穿透",
             "value": f"{fk.get('probed_affiliates', 0)} 家",
             "hint": f"传导警示 {fk.get('contagion_alerts', 0)} 家 / 招采协同 {fk.get('synergy_active', 0)} 家",
         })
@@ -101,7 +156,7 @@ def render_full_cockpit_html(payload: Mapping[str, Any]) -> str:
     disc_html = '<div class="notice">' + "".join(f'<div>• {_esc(d)}</div>' for d in model.get("disclosures") or []) + "</div>"
     hygiene_bar = f'<div class="hygiene-bar"><strong>十域数据核查与完整性审计：</strong>{_esc(hygiene_text)}</div>' if hygiene_text else ""
 
-    # L3 10-Domain Cross-Consistency Health Check
+    # 10-Domain Cross-Consistency Health Check
     chk_trs = "".join(
         f'<tr><td><strong>{_esc(c["check_pair"])}</strong></td>'
         f'<td>{_esc(c["evidence"])}</td>'
@@ -112,13 +167,13 @@ def render_full_cockpit_html(payload: Mapping[str, Any]) -> str:
     hl_items = "".join(f'<div style="color:#065f46;font-size:12.5px;margin-top:4px;">✓ {_esc(h)}</div>' for h in (forensics.get("key_highlights") or []))
     l3_html = (
         '<div class="card">'
-        '<div class="panel-title">L3 十域交叉一致性体检与重点关注警报</div>'
+        '<div class="panel-title">十域交叉一致性体检与重点关注警报</div>'
         f'{hl_items}{alert_items}'
         '<table class="data-tbl" style="margin-top:10px;"><thead><tr><th>交叉体检维度</th><th>客观比对事实</th><th>健康度判定</th></tr></thead>'
         f'<tbody>{chk_trs}</tbody></table></div>'
     )
 
-    # L4 Group-level Subsidiary Risk Contagion & Commercial Synergy — STRICTLY omitted when deep_on=False
+    # Group-level Subsidiary Risk Contagion & Commercial Synergy — STRICTLY omitted when deep_on=False
     l4_html = ""
     if deep_on:
         gp = forensics.get("group_probe") or {}
@@ -134,7 +189,7 @@ def render_full_cockpit_html(payload: Mapping[str, Any]) -> str:
         ) or f'<tr><td colspan="6" style="color:#64748b;">{"已穿透 " + str(probed_n) + " 家关联主体，暂未检出司法传导或招采记录。" if probed_n else "当前目标主体暂无可穿透的企业类对外投资或机构股东。"}</td></tr>'
         l4_html = (
             '<div class="card">'
-            f'<div class="panel-title">L4 集团子公司风险传导与招采协同穿透（已穿透 {probed_n} 家 ｜ 传导警示 {int(gp.get("contagion_alerts") or 0)} 家 ｜ 商业协同 {int(gp.get("synergy_active") or 0)} 家）</div>'
+            f'<div class="panel-title">集团子公司风险传导与招采协同穿透（已穿透 {probed_n} 家 ｜ 传导警示 {int(gp.get("contagion_alerts") or 0)} 家 ｜ 商业协同 {int(gp.get("synergy_active") or 0)} 家）</div>'
             '<table class="data-tbl"><thead><tr><th>关联主体</th><th>关系/比例</th><th>风险分</th><th>传导判定</th><th>司法暴露</th><th>招采协同</th></tr></thead>'
             f'<tbody>{aff_trs}</tbody></table></div>'
         )
@@ -154,7 +209,7 @@ def render_full_cockpit_html(payload: Mapping[str, Any]) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{_esc(model.get('subject_name'))} · 企业全维度画像驾驶舱</title>
+<title>{_esc(model.get('subject_name'))} · 企业全维度画像看板</title>
 <style>
 :root{{--bg:#f4f7fb;--card:#fff;--ink:#0f172a;--muted:#475569;--navy:#0b3768;--accent:#0284c7;--border:#dbe3ef;--amber-bg:#fef3c7;--amber-fg:#92400e;--badge:#e8f1fa;--badge-fg:#0b3768;}}
 body.theme-dark{{--bg:#0b1220;--card:#111a2e;--ink:#e2e8f0;--muted:#94a3b8;--navy:#1e3a5f;--accent:#38bdf8;--border:#24324d;--amber-bg:#3b2d12;--amber-fg:#fcd34d;--badge:#1b2c48;--badge-fg:#93c5fd;}}
@@ -188,7 +243,7 @@ body.theme-dark .panel-title{{color:var(--accent);}}
 <body>
 <div class="topbar">
   <div>
-    <h1>{_esc(model.get('subject_name'))} · 企业全维度画像驾驶舱</h1>
+    <h1>{_esc(model.get('subject_name'))} · 企业全维度画像看板</h1>
     <div class="sub">裁决口径：{_esc(verdict.get('level'))} | 建议：{_esc(verdict.get('recommendation'))} | 章节覆盖率：{_esc(model.get('coverage_pct'))}% | 离线自包含</div>
   </div>
   <div class="actions">
