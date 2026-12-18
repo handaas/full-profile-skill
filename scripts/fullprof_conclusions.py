@@ -228,18 +228,52 @@ def _apply_conclusions(
 def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     core = report.get("core_analysis") or {}
     f = core.get("fullprof_forensics") or {}
+    dual = report.get("risk_dual_track") if isinstance(report.get("risk_dual_track"), Mapping) else {}
+    rd_sum = f.get("risk_dual_summary") if isinstance(f.get("risk_dual_summary"), Mapping) else {}
     gate = _pagination_gate(report)
     out: List[Dict[str, Any]] = []
 
-    alerts = list(f.get("watch_alerts") or [])
-    for a in alerts[:2]:
+    # 1. Dual-track risk conclusion (Current active/12m vs Historical closed)
+    hard_redlines = list(rd_sum.get("hard_redlines") or [])
+    cur_items = [x for x in (dual.get("current_items") or []) if isinstance(x, Mapping)]
+    hist_items = [x for x in (dual.get("historical_items") or []) if isinstance(x, Mapping)]
+    if hard_redlines:
         conf, cs = _detail_conf(0, gate, is_stats=True)
         out.append(_mk(
-            "高关注" if any(k in a for k in ("悖论", "传导", "共振", "限高", "失信")) else "中关注",
-            conf, cs, "跨域一致性格局预警",
+            "P0红线",
+            conf, cs, "当前重大风险与历史记录",
+            f"已查到以下仍然存续的重大风险：{'、'.join(hard_redlines[:4])}（近12月/存续风险 {len(cur_items)} 项，12个月前历史记录 {len(hist_items)} 项）",
+            f"风险时效切分点 {dual.get('cutoff_date', '-')}；综合判定：{dual.get('verdict', '-')}",
+            "暂停常规授信，核实破产重整、限制高消费和失信记录对履约的影响，再评估是否需要担保",
+        ))
+    elif cur_items or hist_items:
+        conf, cs = _detail_conf(0, gate, is_stats=True)
+        cur_txt = "、".join(str(x.get("category") or "") for x in cur_items[:3]) or "无新增"
+        hist_txt = "、".join(str(x.get("category") or "") for x in hist_items[:3]) or "无"
+        out.append(_mk(
+            "中关注" if cur_items else "核心发现",
+            conf, cs, "近期风险与历史记录",
+            f"公开记录中未见失信、限高或破产；风险时效拆分显示近12月动态 {len(cur_items)} 项（{cur_txt}），历史已过窗口记录 {len(hist_items)} 项（{hist_txt}）",
+            f"风险时效切分点 {dual.get('cutoff_date', '-')}，历史记录在表内单列",
+            "核查近12个月新增记录的结案状态与涉案金额",
+        ))
+
+    alerts = [
+        a for a in (f.get("watch_alerts") or [])
+        if not str(a).startswith("集团传导提示：")
+    ]
+    for a in alerts[:2]:
+        conf, cs = _detail_conf(0, gate, is_stats=True)
+        is_severe_alert = bool(hard_redlines) or (
+            not str(a).startswith("近期动态关注：")
+            and any(k in a for k in ("背离", "悖论", "共振", "红线集中", "风险并存", "失效率"))
+        )
+        out.append(_mk(
+            "高关注" if is_severe_alert else "中关注",
+            conf, cs, "需要核查的经营与风险事项",
             a,
-            "来自 8 大业务域交叉体检与集团穿透",
-            "对命中的风控/舆情/子公司异常维度启动专项尽调核验，避免单维度信号误判",
+            "对照八类公开记录及风险事项",
+            "对命中的风控/舆情/品牌异常维度启动专项核验，避免单维度信号误判",
         ))
 
     gp = f.get("group_probe") or {}
@@ -247,22 +281,31 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
         conf, cs = _detail_conf(int(gp.get("probed_affiliates") or 0), gate, is_l4=True)
         c_n = int(gp.get("contagion_alerts") or 0)
         s_n = int(gp.get("synergy_active") or 0)
+        probed_n = int(gp.get("probed_affiliates") or 0)
+        gp_sev = "高关注" if (c_n >= max(3, probed_n // 2) or (hard_redlines and c_n > 0)) else ("中关注" if c_n > 0 else "核心发现")
         out.append(_mk(
-            "高关注" if c_n > 0 else "核心发现", conf, cs, "集团子公司传导与协同",
-            f"穿透 {gp.get('probed_affiliates')} 家集团子公司/关联方：司法传导关注 {c_n} 家、招采活跃协同 {s_n} 家",
-            "通过司法风控与招投标多维关联核查子公司底盘",
+            gp_sev, conf, cs, "集团子公司传导与协同",
+            f"穿透 {probed_n} 家集团子公司/关联方：司法传导关注 {c_n} 家、招采活跃协同 {s_n} 家",
+            "对照各子公司公开的司法和招投标记录",
             "对传导预警子公司排查连带担保敞口，对招采活跃子公司挖掘集团联合商机",
         ))
 
     highlights = list(f.get("key_highlights") or [])
-    for h in highlights[:2]:
+    for idx_h, h in enumerate(highlights[:3]):
         conf, cs = _detail_conf(0, gate, is_stats=True)
+        # On healthy leaders without hard redlines, promote primary cross-domain growth highlights to top executive cards
+        hl_layer = "多维成长与竞争力印证" if (not hard_redlines and idx_h < 2) else "跨域经营与成长印证"
         out.append(_mk(
-            "核心发现", conf, cs, "跨域经营亮点",
+            "核心发现", conf, cs + (0.04 if not hard_redlines and idx_h < 2 else 0.0), hl_layer,
             h,
             f"覆盖 8 大直连数据源（完整度 {((report.get('data_source') or {}).get('quality_report') or {}).get('coverage_pct', '-')}%）",
-            "在 PPTX 高管汇报中突出核心资质/知产/市场亮点，同时对照证据缺口清单补齐专项核查",
+            "在管理层汇报中重点呈现研发专利、招采落地、权威榜单与人才脉搏的交叉印证亮点",
         ))
+    # Guarantee healthy leaders surface growth highlights inside top 3 executive summary cards
+    if not hard_redlines:
+        for item in out:
+            if item.get("layer") == "多维成长与竞争力印证":
+                item["score"] = max(float(item.get("score") or 0), 70.0)
     return out
 
 

@@ -54,7 +54,7 @@ def _banner(ws, max_col: int, title: str, subtitle: str) -> int:
     return 4
 
 
-def _table(ws, start_row: int, headers: Sequence[str], rows: Sequence[Sequence[Any]], widths: Sequence[float], *, wrap_cols: set[int] | None = None, empty_msg: str = "当前维度未返回可展示明细记录。") -> int:
+def _table(ws, start_row: int, headers: Sequence[str], rows: Sequence[Sequence[Any]], widths: Sequence[float], *, wrap_cols: set[int] | None = None, empty_msg: str = "本次查询未取得该项明细。") -> int:
     wrap_cols = wrap_cols or set()
     ws.row_dimensions[start_row].height = 26
     for idx, (h, w) in enumerate(zip(headers, widths), start=1):
@@ -111,6 +111,49 @@ def _dict_table(ws, start_row: int, title: str, rows: Sequence[Mapping[str, Any]
     return _table(ws, start_row + 1, cols, [[r.get(c, "-") for c in cols] for r in rows], widths, wrap_cols=set(range(1, len(cols) + 1)))
 
 
+def _review_copy(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    for old, new in (
+        ("上游风险评分", "数据来源提供的风险评分"),
+        ("招聘平台公开数量；不代表经营动能或扩张结果", "按招聘平台公开的岗位统计，实际新增人数需向企业确认。"),
+        ("上游原始评分；接口未返回阈值/方向说明，存在司法暴露时不得解读为低风险", "来源未说明分数方向或评级阈值，请结合司法记录核对。"),
+        (
+            "上游当前值与近三月值相同，两个时间窗口不可区分；不能视为两次独立招聘信号",
+            "公开资料显示，当前与近3个月的招聘数量相同，两段记录是否重合有待核实。",
+        ),
+        ("关联方数量（风险传导面）", "对外投资关联企业数量"),
+        ("（时效分层见风险双轨）", "（近期和历史记录见风险与司法核验表）"),
+        ("当前失信被执行人红线记录数", "当前失信被执行人记录数"),
+        ("实质红线风险", "重点司法风险"),
+        ("；报告严格基于公开事实与多维交叉印证呈现，不生成主观加权评分。", "。"),
+        ("风险时效分层显示", "司法记录按时间统计，"),
+        ("（涉诉以历史常态记录为主，聚焦核验近期进展）", "，需核查近期进展"),
+        ("发现当前存续高危司法/合规线索：", "当前存续或近期司法记录："),
+        ("，需人工司法核验、风险等级「高风险」；建议优先启动专项司法与履约核验。", "。风险关注程度较高，建议核对案件进展与履约情况。"),
+        ("专利研发结构 × 商业招投标落地", "专利与招投标记录"),
+        ("投资版图 × 主体存续质量", "被投资企业经营状态"),
+        ("对外投资主体存续质量平稳", "样本中未见被投资企业注销或吊销"),
+        ("招聘扩张与当前重大风险并存", "在招岗位与当前司法风险并存"),
+        ("人才与扩张：", "招聘情况："),
+        ("研发与商业化双强印证：", "专利与招投标记录："),
+        ("，技术研发与 B2B/政企商业落地高度匹配。", "。"),
+        ("外部声誉健康度高：", "媒体报道分布："),
+        ("，与当前存续 当前失信", "。另有当前失信"),
+        (" 同向验证，风险传导确定性高。", "。"),
+        ("品牌维护动能走弱：", "商标有效状态："),
+        ("集团传导提示：", "关联企业司法记录："),
+        ("家存在司法传导关注信号", "家的司法情况待核"),
+        ("，可开展集团级联合客户挖掘。", "。"),
+        ("近期招聘与扩张迹象包括", "近期招聘记录包括"),
+        ("，须重点核查履约与资金链真实压力。", "。建议核对案件进展和履约情况。"),
+        ("已确认 — 工商基础信息中的企业名称和统一社会信用代码已返回", "已取得登记名称和统一社会信用代码"),
+        ("（低风险，另有司法记录需要核实）", "（另有司法记录需要核实）"),
+    ):
+        value = value.replace(old, new)
+    return value
+
+
 def build_full_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Path) -> pathlib.Path:
     """Write Enterprise 360 Verification Workbook (.xlsx) with Cross-Consistency & Opt-In Group Sheet."""
     core = payload.get("core_analysis") or {}
@@ -127,60 +170,73 @@ def build_full_workbook(payload: Mapping[str, Any], output_path: str | pathlib.P
     if not isinstance(forensics, Mapping):
         forensics = build_fullprof_forensics(payload, model=model, dry_run=dry_run, deep_probe_enabled=deep_on)
     hygiene_text = str((ds.get("data_hygiene") or {}).get("summary_text") or "")
+    hygiene_text = (
+        hygiene_text.replace("8 大直连域完整度", "已覆盖数据类别")
+        .replace("核查跨域明细原始记录", "原始明细")
+        .replace("清洗后有效", "整理后保留")
+        .replace("跨表归一化去重剔除", "删除重复记录")
+    )
     wb = openpyxl.Workbook()
 
-    # Sheet 1: 全维度总览与边界
+    # Sheet 1: 经营与风险概况
     ws1 = wb.active
-    ws1.title = "全维度总览与边界"
-    sub1 = f"生成时间：{model['generated_at']} | 章节覆盖率：{model['coverage_pct']}% | 裁决：{model['verdict']['level']}" + (f" | 质检：{hygiene_text}" if hygiene_text else "")
-    r = _banner(ws1, 3, f"{model['subject_name']} · 企业全维度画像与裁决边界", sub1)
+    ws1.title = "经营与风险概况"
+    sub1 = f"生成时间：{model['generated_at']} | 章节覆盖率：{model['coverage_pct']}% | 核查结果：{model['verdict']['level']}" + (f" | 记录整理：{hygiene_text}" if hygiene_text else "")
+    r = _banner(ws1, 3, f"{model['subject_name']} · 企业经营与风险概况", sub1)
     ws1.merge_cells(start_row=r, start_column=1, end_row=r, end_column=3)
-    c_warn = ws1.cell(r, 1, f"⚠️ 口径声明：{model['verdict']['summary']}")
+    c_warn = ws1.cell(r, 1, f"核查摘要：{_review_copy(model['verdict']['summary'])}")
     c_warn.fill = _AMBER_FILL
     c_warn.font = _WARN_FONT
     ws1.row_dimensions[r].height = 24
     r += 2
-    ws1.cell(r, 1, "一、核心客观事实指标").font = _SEC_FONT
-    m_rows = [[m.get("label"), m.get("value"), m.get("hint", "-")] for m in model["metrics"]]
+    ws1.cell(r, 1, "一、主要指标").font = _SEC_FONT
+    m_rows = [[_review_copy(m.get("label")), m.get("value"), _review_copy(m.get("hint", "-"))] for m in model["metrics"]]
+    dual = model.get("risk_dual_track") if isinstance(model.get("risk_dual_track"), Mapping) else {}
+    if dual and (dual.get("current_items") or dual.get("historical_items")):
+        m_rows.append([
+            "近期风险与历史记录",
+            f"存续或近12个月 {int(dual.get('current_count') or 0)} 项 ｜ 12个月前 {int(dual.get('historical_count') or 0)} 项",
+            f"日期分界 {dual.get('cutoff_date', '-')}；{_review_copy(dual.get('verdict', '-'))}",
+        ])
     if deep_on:
         fk = forensics.get("summary_kpis") or {}
         m_rows.append([
-            "集团子公司穿透",
-            f"穿透 {fk.get('probed_affiliates', 0)} 家（风险传导 {fk.get('contagion_alerts', 0)} / 招采协同 {fk.get('synergy_active', 0)}）",
-            "集团级司法风控与招投标穿透核验",
+            "集团子公司核查",
+            f"核查 {fk.get('probed_affiliates', 0)} 家（司法风险待核 {fk.get('contagion_alerts', 0)}，有招投标记录 {fk.get('synergy_active', 0)}）",
+            "关联企业司法与招投标记录",
         ])
-    r = _table(ws1, r + 1, ["指标名称", "当前值", "口径边界说明"], m_rows, [24, 30, 54], wrap_cols={3})
-    ws1.cell(r, 1, "二、十域交叉一致性体检").font = _SEC_FONT
+    r = _table(ws1, r + 1, ["指标名称", "当前值", "统计说明"], m_rows, [26, 34, 54], wrap_cols={3})
+    ws1.cell(r, 1, "二、分项对照").font = _SEC_FONT
     r = _table(
         ws1, r + 1,
-        ["交叉体检维度", "客观比对事实", "健康度判定"],
-        [[c["check_pair"], c["evidence"], c["status"]] for c in (forensics.get("consistency_checks") or [])],
-        [24, 56, 26],
+        ["对照项目", "对照依据", "对照结果"],
+        [[_review_copy(c["check_pair"]), _review_copy(c["evidence"]), _review_copy(c["status"])] for c in (forensics.get("consistency_checks") or [])],
+        [26, 58, 28],
         wrap_cols={2, 3},
     )
-    ws1.cell(r, 1, "三、跨维度交叉洞察").font = _SEC_FONT
-    _table(ws1, r + 1, ["洞察维度", "事实依据", "解读与边界"], [[i.get("feature"), i.get("evidence"), i.get("interpretation")] for i in model["insights"]], [22, 42, 50], wrap_cols={2, 3})
+    ws1.cell(r, 1, "三、其他值得关注的记录").font = _SEC_FONT
+    _table(ws1, r + 1, ["事项", "事实依据", "核查说明"], [[i.get("feature"), _review_copy(i.get("evidence")), _review_copy(i.get("interpretation"))] for i in model["insights"]], [22, 42, 50], wrap_cols={2, 3})
     ws1.freeze_panes = "A8"
 
     # Sheet 2: 工商与股权投资
     ws2 = wb.create_sheet("工商与股权投资")
-    r2 = _banner(ws2, 4, f"{model['subject_name']} · 工商登记、股东与对外投资", "工商与信用代码是数据归属准入核心")
-    ws2.cell(r2, 1, "工商登记基线").font = _SEC_FONT
+    r2 = _banner(ws2, 4, f"{model['subject_name']} · 工商登记、股东与对外投资", "按企业名称及统一社会信用代码核对登记主体。")
+    ws2.cell(r2, 1, "工商登记信息").font = _SEC_FONT
     r2 = _table(ws2, r2 + 1, ["登记字段", "披露值"], [[kv["label"], kv["value"]] for kv in model["base_kv"]], [26, 68], wrap_cols={2})
     r2 = _dict_table(ws2, r2, "主要股东列表", model["shareholders"], max_cols=4)
     _dict_table(ws2, r2, "对外投资明细", model["investments"], max_cols=4)
     ws2.freeze_panes = "A5"
 
-    # Sheet 3: 知识产权与创新
-    ws3 = wb.create_sheet("知识产权与创新")
-    r3 = _banner(ws3, 2, f"{model['subject_name']} · 专利与商标公开统计", "仅汇总上游返回计数；未核验权属及有效性前不作技术壁垒定级")
-    _table(ws3, r3, ["知产统计维度", "披露值"], [[kv["label"], kv["value"]] for kv in model["innovation_kv"]], [28, 66], wrap_cols={2})
+    # Sheet 3: 专利与商标
+    ws3 = wb.create_sheet("专利与商标")
+    r3 = _banner(ws3, 2, f"{model['subject_name']} · 专利与商标公开统计", "以下为公开记录数量。专利和商标的权属、有效性需逐项核实。")
+    _table(ws3, r3, ["统计项目", "披露值"], [[kv["label"], kv["value"]] for kv in model["innovation_kv"]], [28, 66], wrap_cols={2})
     ws3.freeze_panes = "A5"
 
     # Sheet 4: 经营招投标与舆情
     ws4 = wb.create_sheet("经营招投标与舆情")
-    r4 = _banner(ws4, 3, f"{model['subject_name']} · 经营体量、招投标、舆情与招聘统计", "不同数据来源统计窗口相互独立")
-    _table(
+    r4 = _banner(ws4, 5, f"{model['subject_name']} · 经营规模、榜单、融资、招投标、舆情与招聘", "各项统计覆盖的时间范围可能不同。")
+    r4 = _table(
         ws4,
         r4,
         ["所属领域", "指标/字段名", "披露值"],
@@ -188,43 +244,88 @@ def build_full_workbook(payload: Mapping[str, Any], output_path: str | pathlib.P
             [["经营资本", kv["label"], kv["value"]] for kv in model["operation_kv"]]
             + [["招投标", kv["label"], kv["value"]] for kv in model["bidding_kv"]]
             + [["舆情统计", kv["label"], kv["value"]] for kv in model["news_kv"]]
-            + [["招聘统计", kv["label"], kv["value"]] for kv in model["recruitment_kv"]]
+            + [
+                [
+                    "招聘统计",
+                    "招聘数据统计期间" if kv["label"] == "窗口口径" else kv["label"],
+                    _review_copy(kv["value"]) if kv["label"] == "窗口口径" else kv["value"],
+                ]
+                for kv in model["recruitment_kv"]
+            ]
         ),
         [18, 28, 62],
         wrap_cols={3},
     )
+    if model.get("rankings"):
+        r4 = _dict_table(ws4, r4, "企业上榜记录", model["rankings"], max_cols=5)
+    if model.get("financing"):
+        _dict_table(ws4, r4, "历次融资记录", model["financing"], max_cols=4)
     ws4.freeze_panes = "A5"
 
     # Sheet 5: 风险与司法核验
     ws5 = wb.create_sheet("风险与司法核验")
-    r5 = _banner(ws5, 6, f"{model['subject_name']} · 7类独立风险维度与开庭公告", "严格保留各类风险事件独立计数，不跨类加总")
-    ws5.cell(r5, 1, "风险维度独立计数").font = _SEC_FONT
-    r5 = _table(ws5, r5 + 1, ["风险维度", "记录数"], [[r.get("风险维度"), r.get("记录数")] for r in model["risk_dims"]], [30, 20])
-    _dict_table(ws5, r5, "开庭公告样本明细", model["hearings"], max_cols=6)
+    dual_verdict = str(_review_copy(dual.get("verdict") or "各类记录分别计数"))
+    dual_cut = str(dual.get("cutoff_date") or "-")
+    r5 = _banner(ws5, 6, f"{model['subject_name']} · 近期风险与历史记录核查", f"日期分界：{dual_cut} ｜ {dual_verdict} ｜ 各类记录分别计数。")
+    ws5.cell(r5, 1, "一、存续、近期及历史记录").font = _SEC_FONT
+    dual_rows = [
+        ["存续或近12个月", str(x.get("category") or "-"), str(x.get("count") or "-"), str(x.get("latest_date") or "-"), str(x.get("label") or "-").replace("；全量 ", "；累计披露 ")]
+        for x in (dual.get("current_items") or [])
+        if isinstance(x, Mapping)
+    ] + [
+        ["已结或12个月前", str(x.get("category") or "-"), str(x.get("count") or "-"), str(x.get("latest_date") or "-"), str(x.get("label") or "-").replace("；全量 ", "；累计披露 ")]
+        for x in (dual.get("historical_items") or [])
+        if isinstance(x, Mapping)
+    ]
+    r5 = _table(
+        ws5, r5 + 1,
+        ["时期", "风险类别", "涉及条数", "最新日期", "记录摘要"],
+        dual_rows,
+        [22, 24, 14, 16, 52],
+        wrap_cols={5},
+        empty_msg="本次查询范围内未见存续、近期或历史异常记录。",
+    )
+    ws5.cell(r5, 1, "二、各类风险记录数量").font = _SEC_FONT
+    r5 = _table(
+        ws5, r5 + 1,
+        ["风险维度", "累计披露条数", "当前存续/近12月", "12个月前", "最新日期"],
+        [
+            [
+                r.get("风险维度"),
+                r.get("记录数"),
+                r.get("当前存续/近12月", "-"),
+                r.get("历史/12月前", "-"),
+                r.get("最新日期", "-"),
+            ]
+            for r in model["risk_dims"]
+        ],
+        [24, 18, 22, 18, 18],
+    )
+    _dict_table(ws5, r5, "三、开庭公告样本", model["hearings"], max_cols=6)
     ws5.freeze_panes = "A5"
 
     # Sheet 6: 证据缺口与人工核查清单
-    ws6 = wb.create_sheet("证据缺口与核查清单")
-    r6 = _banner(ws6, 3, f"{model['subject_name']} · 人工复核清单、十域覆盖与警报", "建议商务/风控评审逐条完成下表核查后再做决策")
-    check_rows = [[f"口径#{i+1}", d, "待复核"] for i, d in enumerate(model["disclosures"])]
-    check_rows += [[f"跨域预警#{i+1}", a, "重点关注"] for i, a in enumerate(forensics.get("watch_alerts") or [])]
-    check_rows += [[f"亮点#{i+1}", h, "正向事实"] for i, h in enumerate(forensics.get("key_highlights") or [])]
-    check_rows += [[f"关注#{i+1}", c, "需人工核验原文"] for i, c in enumerate(model["verdict"]["key_concerns"])]
-    check_rows += [[d["domain"], "全维度全景检查项", d["status"]] for d in (forensics.get("domain_10") or [])]
-    check_rows += [[f"关键记录#{i+1}", f"{r.get('维度', '-')}: {r.get('关键记录', '-')}", "已记录"] for i, r in enumerate(model["rep_records"])]
-    _table(ws6, r6, ["核查项", "核验内容与证据边界", "核验状态"], check_rows, [20, 66, 22], wrap_cols={2})
+    ws6 = wb.create_sheet("待核事项与数据范围")
+    r6 = _banner(ws6, 3, f"{model['subject_name']} · 待核事项与数据范围", "列出待核事项、数据覆盖情况及代表性记录。")
+    check_rows = [[f"数据说明 {i+1}", _review_copy(d), "待复核"] for i, d in enumerate(model["disclosures"])]
+    check_rows += [[f"风险事项 {i+1}", _review_copy(a), "重点关注"] for i, a in enumerate(forensics.get("watch_alerts") or [])]
+    check_rows += [[f"补充事实 {i+1}", _review_copy(h), "补充记录"] for i, h in enumerate(forensics.get("key_highlights") or [])]
+    check_rows += [[f"待核事项 {i+1}", _review_copy(c), "待核原文"] for i, c in enumerate(model["verdict"]["key_concerns"])]
+    check_rows += [[d["domain"], "数据覆盖情况", d["status"]] for d in (forensics.get("domain_10") or [])]
+    check_rows += [[f"代表性记录 {i+1}", f"{r.get('维度', '-')}: {_review_copy(r.get('关键记录', '-'))}", "已记录"] for i, r in enumerate(model["rep_records"])]
+    _table(ws6, r6, ["核查项", "核查说明", "核验状态"], check_rows, [20, 66, 22], wrap_cols={2})
     ws6.freeze_panes = "A5"
 
     # Sheet 7 (Opt-in): 集团子公司风险传导与商业协同 — skipped completely when deep_on=False
     if deep_on:
-        ws7 = wb.create_sheet("集团子公司传导与协同")
+        ws7 = wb.create_sheet("关联企业司法与招投标")
         gp = forensics.get("group_probe") or {}
         probed_n = int(gp.get("probed_affiliates") or 0)
         r7 = _banner(
             ws7,
             8,
-            f"{model['subject_name']} · 集团子公司/关联方风险传导与商业招采协同",
-            f"已穿透 {probed_n} 家核心关联主体：检出司法传导关注 {int(gp.get('contagion_alerts') or 0)} 家、招采商业协同 {int(gp.get('synergy_active') or 0)} 家。",
+            f"{model['subject_name']} · 关联主体司法及招投标记录",
+            f"已核查 {probed_n} 家关联主体，其中 {int(gp.get('contagion_alerts') or 0)} 家的司法风险待核，{int(gp.get('synergy_active') or 0)} 家有招投标记录。",
         )
         aff_rows = [
             [
@@ -239,11 +340,11 @@ def build_full_workbook(payload: Mapping[str, Any], output_path: str | pathlib.P
             ]
             for a in (gp.get("affiliate_rows") or [])
         ]
-        empty_l4 = f"已穿透 {probed_n} 家关联主体，暂未检出司法传导或招采协同记录。" if probed_n else "当前目标企业暂无可穿透的企业类对外投资或机构关联方。"
+        empty_l4 = f"已核查 {probed_n} 家关联主体，本次查询未见司法风险或招投标记录。" if probed_n else "本次查询未取得企业类对外投资或机构关联方记录。"
         _table(
             ws7,
             r7,
-            ["关联主体名称", "关联关系", "持股/投资比例", "风险分", "传导判定", "司法暴露明细", "招投标数", "商业招采协同线索"],
+            ["关联主体名称", "关联关系", "持股/投资比例", "风险分", "司法风险", "司法风险明细", "招投标数", "招投标摘要"],
             aff_rows,
             [30, 16, 14, 10, 16, 26, 12, 38],
             wrap_cols={1, 6, 8},

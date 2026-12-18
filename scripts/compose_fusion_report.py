@@ -74,17 +74,17 @@ def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> Lis
             payload, model=core["full_profile"], dry_run=bool(ds.get("dry_run")), deep_probe_enabled=deep_on
         )
     safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or "目标企业"))
-    pptx_path = out_dir / f"企业全维度画像汇报_{safe_name}.pptx"
-    xlsx_path = out_dir / f"企业全维度画像核查台账_{safe_name}.xlsx"
-    html_path = out_dir / f"企业全维度画像看板_{safe_name}.html"
+    pptx_path = out_dir / f"企业经营与风险分析报告_{safe_name}.pptx"
+    xlsx_path = out_dir / f"企业经营与风险核查台账_{safe_name}.xlsx"
+    html_path = out_dir / f"企业经营与风险概览_{safe_name}.html"
     board_html = render_full_cockpit_html(payload)
     html_path.write_text(board_html, encoding="utf-8")
     build_full_deck(payload, pptx_path, html_text=board_html)
     build_full_workbook(payload, xlsx_path)
     deliverables = [
-        {"kind": "pptx", "title": "企业全维度画像汇报简报（16:9 PPT）", "path": str(pptx_path)},
-        {"kind": "xlsx", "title": "企业全维度画像核查台账（Excel）", "path": str(xlsx_path)},
-        {"kind": "cockpit_html", "title": "企业全维度画像看板（HTML）", "path": str(html_path)},
+        {"kind": "pptx", "title": "企业经营与风险分析报告简报（16:9 PPT）", "path": str(pptx_path)},
+        {"kind": "xlsx", "title": "企业经营与风险核查台账（Excel）", "path": str(xlsx_path)},
+        {"kind": "cockpit_html", "title": "企业经营与风险概览（HTML）", "path": str(html_path)},
     ]
     payload["deliverables"] = deliverables
     return deliverables
@@ -126,11 +126,11 @@ def _emit(payload: Dict[str, Any], args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Compose a supplier-evaluation report.")
+    parser = argparse.ArgumentParser(description="Compose a full-profile enterprise panorama report.")
     parser.add_argument("--enterprise", required=True, help="企业全称或关键词（关键词自动模糊补全）")
     parser.add_argument("--keyword-type", default="name", help="主体类型：name/nameId/regNumber/socialCreditCode")
     parser.add_argument("--max-pages", type=int, default=None,
-                        help="每个分页明细接口最多请求的页数（正整数，默认 1 页）；每页均计费，先规划结论与数据维度再定预算")
+                        help="每项明细的严格页数上限（正整数）。省略时以 5 页为基础预算，按可取全范围补采")
     parser.add_argument("--dry-run", action="store_true", help="不调真实 MCP，读缓存报告做交叉分析")
     parser.add_argument("--probe-top", type=int, default=10, help="L4跨风险/招投标MCP深挖前N家子公司/关联方风险传导与商业协同（默认10）")
     parser.add_argument("--no-deep-probe", action="store_true", help="禁用L4集团子公司风险传导与招采协同穿透（交付物自动隐藏对应板块）")
@@ -145,7 +145,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.max_pages is not None and (args.max_pages < 1):
-        parser.error("--max-pages 必须为正整数（默认 1）")
+        parser.error("--max-pages 必须为正整数")
 
     # Default: direct multi-MCP mode (unless legacy flags explicitly request old engine)
     use_direct = not (args.no_direct_mcp or args.reports_dir or args.skills_dir)

@@ -28,7 +28,7 @@ import json
 import pathlib
 from typing import Any, Dict, List, Mapping, Optional
 
-from common import collect_detail_pages
+from common import adaptive_tail_pages, billing_unconfirmed, collect_detail_pages, large_page_plan
 from multi_mcp_client import MultiMcpClient, MultiMcpError
 
 # Live detail interfaces traversed against their upstream total. Only tools
@@ -52,11 +52,15 @@ SCHEMA_LIMITED_DETAIL: Dict[str, str] = {
     "ent_person": "主要人员明细",
 }
 
-# Default paid-detail budget: one page per detail interface. The page is used
-# both as the data page and as upstream-total discovery (never refetched), and
-# its total/remaining counts are disclosed via attach_pagination. Full
-# traversal requires an explicit positive max_pages budget from the caller.
-DEFAULT_DETAIL_MAX_PAGES = 1
+# Upstream hard per-tool pageSize ceilings (prevent validation errors when paginating)
+_TOOL_MAX_PAGE_SIZE: Dict[str, int] = {
+    "operation_insight_enterprise_rankings": 10,
+}
+
+# Default paid-detail budget: 5 pages per detail interface (Wave 0 deep coverage).
+# The first page doubles as upstream-total discovery (never refetched), and
+# total/remaining counts are disclosed via attach_pagination.
+DEFAULT_DETAIL_MAX_PAGES = 5
 
 
 def _canonical_request_key(domain: str, tool: str, arguments: Mapping[str, Any]) -> str:
@@ -139,7 +143,10 @@ def _tool_errors(raw: Mapping[str, Any]) -> Dict[str, str]:
     for key, value in raw.items():
         if str(key).startswith("_"):
             continue
-        if _is_api_error(value):
+        pending = billing_unconfirmed(value)
+        if pending:
+            errors[str(key)] = pending["_error"]
+        elif _is_api_error(value):
             errors[str(key)] = "工具调用失败"
     return errors
 
@@ -263,6 +270,9 @@ def build_mcp_calls(
         ),
         ("risk_penalties", "risk", "risk_insight_penalties", mk_kw),
         ("risk_anomalies", "risk", "risk_insight_business_anomalies", mk_kw),
+        ("risk_serious_violations", "risk", "risk_insight_serious_violations", mk_kw),
+        ("risk_tax_arrears", "risk", "risk_insight_tax_arrears", mk_kw),
+        ("risk_bankruptcy", "risk", "risk_insight_bankruptcy", mk_kw),
         (
             "risk_restrictions",
             "risk",
@@ -329,6 +339,9 @@ async def resolve_enterprise(client: MultiMcpClient, keyword: str, *, call: Any 
         "enterprise_get_keyword_search",
         {"matchKeyword": keyword, "pageSize": 5},
     )
+    pending = billing_unconfirmed(fuzzy)
+    if pending:
+        raise ValueError(pending["_error"])
     candidates = [
         str(rec.get("name") or "").strip()
         for rec in _first_list(fuzzy)
@@ -369,14 +382,13 @@ async def _collect_live(
     """Connect to 8 MCP servers, resolve name, fan out all tool calls with
     bounded total-driven pagination for detail-list interfaces.
 
-    *detail_max_pages* is a paid-call budget per detail interface; the first
-    page doubles as total discovery and is never refetched. Default is the
-    module-level DEFAULT_DETAIL_MAX_PAGES (one page); full traversal requires
-    an explicit positive budget from the caller.
+    An explicit detail_max_pages is a hard per-interface cap. Without it,
+    the default budget can grow within the configured limit for a stable tail.
     """
     budget = detail_max_pages if detail_max_pages is not None else DEFAULT_DETAIL_MAX_PAGES
     if isinstance(budget, bool) or not isinstance(budget, int) or budget < 1:
-        raise ValueError("detail_max_pages 必须为正整数或 None（默认单页预算）")
+        raise ValueError("detail_max_pages 必须为正整数或 None")
+    tail_pages = adaptive_tail_pages() if detail_max_pages is None else 0
     loop = asyncio.get_running_loop()
     async with MultiMcpClient() as client:
 
@@ -433,18 +445,30 @@ async def _collect_live(
         pagination_payloads: Dict[str, Any] = {}
         for key, domain, tool, args in paged:
             label = PAGED_DETAIL_TOOLS[key]
+            safe_args = dict(args)
+            max_ps = _TOOL_MAX_PAGE_SIZE.get(tool)
+            if max_ps is not None and isinstance(safe_args.get("pageSize"), int):
+                safe_args["pageSize"] = min(safe_args["pageSize"], max_ps)
 
             def _sync_call(_tool: str, _arguments: Dict[str, Any]) -> Any:
+                req_args = dict(_arguments)
+                cap = _TOOL_MAX_PAGE_SIZE.get(_tool)
+                if cap is not None and isinstance(req_args.get("pageSize"), int):
+                    req_args["pageSize"] = min(req_args["pageSize"], cap)
                 future = asyncio.run_coroutine_threadsafe(
-                    _call_once(domain, _tool, _arguments), loop
+                    _call_once(domain, _tool, req_args), loop
                 )
                 return future.result()
 
             collected = await asyncio.to_thread(
                 collect_detail_pages,
-                _sync_call, tool, args,
-                get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
+                _sync_call, tool, safe_args,
+                get_rows=_first_list,
+                get_total=lambda payload: payload.get("total") if isinstance(payload, dict) else None,
+                is_error=_is_api_error,
                 max_pages=budget,
+                tail_pages=tail_pages,
+                page_plan=large_page_plan if key == "risk_hearings" else None,
             )
             raw[key] = collected
             pagination_payloads[label] = collected
@@ -487,19 +511,216 @@ def _metric_int(report: Mapping[str, Any], label: str) -> Optional[int]:
     return _int(v.replace(",", "").replace("万", "").replace("%", "")) if v else None
 
 
+def _build_dry_run_fixture(enterprise: str) -> Dict[str, Any]:
+    """Synthetic self-contained dry-run fixture exercising all 8 domains + dual-track risk."""
+    name = (enterprise or "").strip() or "示例科技有限公司"
+    short = name[:6] if len(name) > 6 else name
+    resolved_meta = {
+        "keyword": name,
+        "enterprise": name,
+        "resolved": True,
+        "reason": "离线样例演练（dry-run）",
+    }
+    base = {
+        "企业名称": name,
+        "统一社会信用代码": "91440300MA5SAMPLE0",
+        "法定代表人": "张明（样例）",
+        "企业类型": "股份有限公司(上市)",
+        "行业": "专业技术服务业 / 科技推广和应用服务业",
+        "注册资本": "人民币 5.00亿",
+        "实缴资本": "人民币 5.00亿",
+        "资本实缴率": "100%",
+        "成立日期": "2012-06-18",
+        "经营状态": "存续（在营、开业、在册）",
+        "注册地址": "广东省深圳市南山区科技园示例大厦1-8层",
+        "经营范围": "医疗与工业智能仪器设备研发、生产、销售及软件技术服务（离线样例数据）。",
+    }
+    holders = [
+        {"name": f"{short}控股投资有限公司", "ratio": "51.25%", "subscriptionDetail": {"coinType": "人民币", "amount": 256250000}, "payAmount": {"coinType": "人民币", "value": 256250000}, "holderType": "企业法人"},
+        {"name": "深圳创新成长产业基金合伙企业", "ratio": "28.75%", "subscriptionDetail": {"coinType": "人民币", "amount": 143750000}, "payAmount": {"coinType": "人民币", "value": 143750000}, "holderType": "合伙企业"},
+        {"name": "核心管理团队持股平台（有限合伙）", "ratio": "20%", "subscriptionDetail": {"coinType": "人民币", "amount": 100000000}, "payAmount": {"coinType": "人民币", "value": 100000000}, "holderType": "合伙企业"},
+    ]
+    investments = [
+        {"name": f"{short}华东智能科技有限公司", "ratio": "100%", "operStatus": "存续", "foundTime": "2019-04-12", "regCapital": {"coinType": "人民币", "value": 50000000}},
+        {"name": f"{short}大数据研究院有限公司", "ratio": "70%", "operStatus": "存续", "foundTime": "2021-08-03", "regCapital": {"coinType": "人民币", "value": 20000000}},
+        {"name": f"{short}医疗器械制造有限公司", "ratio": "100%", "operStatus": "存续", "foundTime": "2022-03-19", "regCapital": {"coinType": "人民币", "value": 30000000}},
+    ]
+    hearings = [
+        {"relatedCaseNumber": "(2026)粤0305民初1024号", "caseReason": "买卖合同纠纷", "publishUnit": "深圳市南山区人民法院", "caseRelatedPerson": [{"name": "某合作渠道商有限公司"}], "publishDate": "2026-09-12", "caseType": "开庭公告"},
+        {"relatedCaseNumber": "(2023)粤03民终318号", "caseReason": "侵害发明专利权纠纷", "publishUnit": "深圳市中级人民法院", "caseRelatedPerson": [{"name": "某同行科技有限公司"}], "publishDate": "2023-07-18", "caseType": "开庭公告"},
+    ]
+    litigation_profile = {
+        "edTotal": 0,
+        "limitedTotal": 0,
+        "enforcementTotal": 2,
+        "enforcementList": [
+            {"efCaseNumberDetail": "(2022)粤0305执991号", "efCaseCreateTime": "2022-05-14"},
+            {"efCaseNumberDetail": "(2021)粤0305执412号", "efCaseCreateTime": "2021-11-08"},
+        ],
+        "jdTotal": 14,
+        "jdList": [
+            {"jdCaseNumber": "(2026)粤03民终88号", "jdPublishDate": "2026-06-15"},
+            {"jdCaseNumber": "(2023)粤03民初512号", "jdPublishDate": "2023-08-20"},
+        ],
+        "caTotal": 5,
+        "caList": [
+            {"caPublishDate": "2023-04-10", "caType": "开庭传票"},
+        ],
+        "caKaitingTotal": 12,
+    }
+    risk = {
+        "_evidence_known": True,
+        "score": 96,
+        "level": "低风险",
+        "risk_reason": ["行业标杆样例"],
+        "credit_level": None,
+        "oper_level": None,
+        "litigation_level": None,
+        "litigation": {
+            "case_count": 12,
+            "hearings_count": 12,
+            "开庭公告数": 12,
+            "被执行人记录数": 2,
+            "失信被执行人数": 0,
+            "裁判文书数": 14,
+            "法院公告数": 5,
+        },
+        "litigation_profile": litigation_profile,
+        "court_hearings": hearings,
+        "court_hearings_total": 12,
+        "penalties": [
+            {"punishId": "SAMPLE-PEN-2022", "punishDecisionDate": "2022-04-06", "punishReason": "历史广告用语瑕疵（已整改）"},
+        ],
+        "penalties_total": 1,
+        "anomalies": [
+            {"createDate": "2021-07-05", "removeDate": "2021-07-22", "createReason": "历史地址联络变更（已移出）", "removeReason": "已完成住所变更登记"},
+        ],
+        "anomalies_total": 1,
+        "serious_violations": [],
+        "serious_violations_total": 0,
+        "tax_arrears": [],
+        "tax_arrears_total": 0,
+        "bankruptcy": [],
+        "bankruptcy_total": 0,
+        "restrictions": [],
+        "restrictions_total": 0,
+        "mortgages": [],
+        "mortgages_total": 0,
+        "investments_total": len(investments),
+    }
+    operation = {
+        "scale": {"staff": "5000-9999人", "turnover": "10亿以上"},
+        "financing_count": 4,
+        "financing_list": [
+            {"financingSeries": "定向增发", "financingTime": "2024-05-10", "financingAmount": "12亿元", "investorList": ["某产业资本"]},
+            {"financingSeries": "IPO上市", "financingTime": "2020-09-18", "financingAmount": "28亿元", "investorList": ["公开发行"]},
+            {"financingSeries": "C轮", "financingTime": "2018-06-01", "financingAmount": "5亿元", "investorList": ["创新成长基金"]},
+            {"financingSeries": "B轮", "financingTime": "2016-03-15", "financingAmount": "1.5亿元", "investorList": ["启明创投(样例)"]},
+        ],
+        "trends": {
+            "isStaffExpandIn6Month": 1,
+            "isDiffAreaWinBidIn12Month": 1,
+            "qualificationIn12MonthList": ["企业技术中心", "绿色工厂"],
+        },
+        "rankings": [
+            {"rankingListName": "2025年中国科技创新500强（样例）", "rankingListYear": 2025, "rankingListLevel": "中国500强", "rankingListInstitution": "行业榜单机构", "rank": 168},
+            {"rankingListName": "2024年专精特新标杆企业（样例）", "rankingListYear": 2024, "rankingListLevel": "国家级", "rankingListInstitution": "工信评定", "rank": 42},
+        ],
+        "rankings_total": 2,
+    }
+    patent = {
+        "patentCount": 420,
+        "inventionAppPatentCount": 180,
+        "inventionLicPatentCount": 120,
+        "utilityModelPatentCount": 85,
+        "appearanceDesignPatentCount": 35,
+        "patentTypeStat": {
+            "inventionAppPatentCount": 180,
+            "inventionLicPatentCount": 120,
+            "utilityModelPatentCount": 85,
+            "appearanceDesignPatentCount": 35,
+        },
+    }
+    trademark = {
+        "tmCount": 146,
+        "tmValidNumber": 118,
+        "tmInvalidNumber": 28,
+        "tmNumberThisYear": 9,
+        "tmTypeList": ["9-科学仪器", "10-医疗器械", "35-广告销售", "42-设计研究", "44-医疗园艺"],
+        "tmStatusStat": {"商标已注册": 118, "商标无效": 28},
+    }
+    bidding = {
+        "winbidAmountStatList": [
+            {"range": "10万以下", "count": 12, "percent": 15.0},
+            {"range": "10万~50万", "count": 20, "percent": 25.0},
+            {"range": "50万~100万", "count": 16, "percent": 20.0},
+            {"range": "100万~500万", "count": 24, "percent": 30.0},
+            {"range": "500万及以上", "count": 8, "percent": 10.0},
+        ],
+        "winbidAreaStat": [
+            {"area": "广东省", "count": 28},
+            {"area": "江苏省", "count": 18},
+            {"area": "浙江省", "count": 15},
+            {"area": "北京市", "count": 11},
+            {"area": "上海市", "count": 8},
+        ],
+        "winbidStatList": [{"name": "智能监测设备", "count": 80}],
+        "winbidTrend": [],
+        "winbidCount": 80,
+        "bidding_info": [
+            {"biddingId": "DRY-BID-1", "title": "三甲医院生命信息监测系统采购项目（样例）", "publishTime": "2026-10-15"},
+            {"biddingId": "DRY-BID-2", "title": "区域医疗中心检验设备升级项目中标公告（样例）", "publishTime": "2026-08-22"},
+        ],
+        "bidding_total": 128,
+    }
+    news = {
+        "newsSentimentStats": {"positive": 210, "neutral": 165, "negative": 12, "unknown": 3},
+        "sentimentLabelList": [],
+        "newsSentimentTrend": [],
+    }
+    recruitment = {
+        "current": 148,
+        "last_3m": 148,
+        "last_3m_jobs": 112,
+        "avg_salary": 14500.0,
+        "welfare": ["五险一金", "14薪", "专业培训", "住房补贴", "年度体检", "带薪年假"],
+        "position_keywords": ["研发工程师", "算法工程师", "产品经理"],
+        "business_keywords": ["研发", "销售", "医疗器械"],
+        "recruiting_types": ["全职", "实习"],
+    }
+    return _wrap(
+        resolved_meta,
+        {},
+        "cache",
+        enterprise=name,
+        base=base,
+        holders=holders,
+        investments=investments,
+        persons=[],
+        risk=risk,
+        operation=operation,
+        patent=patent,
+        trademark=trademark,
+        bidding=bidding,
+        news=news,
+        recruitment=recruitment,
+    )
+
+
 def _collect_cache(skills_root: str, enterprise: str) -> Dict[str, Any]:
-    """Load atomic report JSONs from reports_探迹/ and normalize."""
+    """Load atomic report JSONs from reports_探迹/ or build a clean self-contained dry-run fixture."""
     root = pathlib.Path(skills_root)
     reports_dir = root / "reports_探迹"
     if not reports_dir.exists():
-        # fall back to each atomic skill's output/ sample
-        return normalize_reports({}, enterprise, resolved=False)
+        return _build_dry_run_fixture(enterprise)
     reports: Dict[str, Any] = {}
     for p in sorted(reports_dir.glob("*.json")):
         try:
             reports[p.stem] = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             pass
+    if not reports:
+        return _build_dry_run_fixture(enterprise)
     return normalize_reports(reports, enterprise)
 
 
@@ -510,6 +731,10 @@ def normalize_mcp(raw: Mapping[str, Any]) -> Dict[str, Any]:
     """Normalize live MCP results into the unified cross-analysis structure."""
     resolved = raw.get("_resolved") or {}
     errors = _tool_errors(raw)
+    pending_sources = sorted(
+        str(key) for key, value in raw.items()
+        if not str(key).startswith("_") and billing_unconfirmed(value)
+    )
 
     # --- enterprise ---
     base_raw = raw.get("ent_base") or {}
@@ -535,85 +760,129 @@ def normalize_mcp(raw: Mapping[str, Any]) -> Dict[str, Any]:
     paid_v = _amount_num(bi.get("realCapital") or bi.get("payAmountCount"))
     if reg_v and paid_v is not None and reg_v > 0:
         base["资本实缴率"] = f"{paid_v / reg_v * 100:.1f}%"
-    holders = _first_list(raw.get("ent_holder"))
+    # Prefer stockHolderList for listed enterprises when holderList only contains aggregate 流通股 buckets
+    ent_holder_raw = raw.get("ent_holder")
+    holders: List[Any] = []
+    if isinstance(ent_holder_raw, dict) and not _is_api_error(ent_holder_raw):
+        hl = ent_holder_raw.get("holderList") if isinstance(ent_holder_raw.get("holderList"), list) else []
+        shl = ent_holder_raw.get("stockHolderList") if isinstance(ent_holder_raw.get("stockHolderList"), list) else []
+        hl_only_float = bool(hl) and all(
+            isinstance(x, dict) and "流通股" in str(x.get("name") or "") for x in hl
+        )
+        if shl and (not hl or hl_only_float):
+            holders = shl
+        elif hl:
+            holders = hl
+        else:
+            holders = _first_list(ent_holder_raw)
+    else:
+        holders = _first_list(ent_holder_raw)
     investments = _first_list(raw.get("ent_invest"))
     investments_total = _safe_total(raw.get("ent_invest")) or len(investments)
     persons = _first_list(raw.get("ent_person"))
 
     # --- risk ---
     rs = raw.get("risk_score") or {}
+    if _is_api_error(rs):
+        rs = {}
     rl = raw.get("risk_litigation") or {}
-    rl = rl if isinstance(rl, dict) else {}
-    # litigation: live MCP returns caKaitingList/caLiAnList etc. + summary fields
-    hearings_list = _first_list(raw.get("risk_hearings"))
-    hearings_total = _safe_total(raw.get("risk_hearings")) or len(hearings_list)
+    rl = rl if (isinstance(rl, dict) and not _is_api_error(rl)) else {}
+    # litigation: live MCP returns caKaitingList/caLiAnList/enforcementList/jdList/caList + summary counts
+    hearings_raw = raw.get("risk_hearings")
+    hearings_list = _first_list(hearings_raw)
+    hearings_total = _safe_total(hearings_raw) or _int(rl.get("caKaitingTotal")) or len(hearings_list)
+    hearing_paging = hearings_raw.get("_pagination") if isinstance(hearings_raw, dict) else None
     # penalties: MCP wraps records in {punishmentCount, punishmentList:[...]}
     penalties_raw = raw.get("risk_penalties") or {}
-    if isinstance(penalties_raw, dict) and isinstance(
-        penalties_raw.get("punishmentList"), list
-    ):
+    if _is_api_error(penalties_raw) or (isinstance(penalties_raw, dict) and penalties_raw.get("text") == "查询数据为空"):
+        penalties_list = []
+        penalties_total = 0
+    elif isinstance(penalties_raw, dict) and isinstance(penalties_raw.get("punishmentList"), list):
         penalties_count = _int(penalties_raw.get("punishmentCount"))
         penalties_list = [
-            r
-            for r in penalties_raw["punishmentList"]
+            r for r in penalties_raw["punishmentList"]
             if isinstance(r, dict) and r.get("text") != "查询数据为空"
         ]
         penalties_total = penalties_count or len(penalties_list)
     else:
         penalties_list = [
-            r
-            for r in _first_list(penalties_raw)
+            r for r in _first_list(penalties_raw)
             if isinstance(r, dict) and r.get("text") != "查询数据为空"
         ]
         penalties_total = _safe_total(penalties_raw) or len(penalties_list)
     # anomalies: MCP may nest {anomalyList:[...], anomalyCount} OR return {text:"查询数据为空"}
     anomalies_raw_raw = raw.get("risk_anomalies") or {}
-    if (
-        isinstance(anomalies_raw_raw, dict)
-        and anomalies_raw_raw.get("text") == "查询数据为空"
+    if _is_api_error(anomalies_raw_raw) or (
+        isinstance(anomalies_raw_raw, dict) and anomalies_raw_raw.get("text") == "查询数据为空"
     ):
         anomalies_list = []
-    elif isinstance(anomalies_raw_raw, dict) and isinstance(
-        anomalies_raw_raw.get("anomalyList"), list
-    ):
-        anomalies_list = [
-            a for a in anomalies_raw_raw["anomalyList"] if isinstance(a, dict)
-        ]
+    elif isinstance(anomalies_raw_raw, dict) and isinstance(anomalies_raw_raw.get("anomalyList"), list):
+        anomalies_list = [a for a in anomalies_raw_raw["anomalyList"] if isinstance(a, dict)]
     else:
         anomalies_list = [
-            a
-            for a in _first_list(anomalies_raw_raw)
+            a for a in _first_list(anomalies_raw_raw)
             if isinstance(a, dict) and a.get("text") != "查询数据为空"
         ]
+    # serious_violations
+    sv_raw = raw.get("risk_serious_violations") or {}
+    if _is_api_error(sv_raw) or (isinstance(sv_raw, dict) and sv_raw.get("text") == "查询数据为空"):
+        sv_list: List[Any] = []
+        sv_total = 0
+    elif isinstance(sv_raw, dict) and isinstance(sv_raw.get("violationList"), list):
+        sv_list = [v for v in sv_raw["violationList"] if isinstance(v, dict)]
+        sv_total = _safe_total(sv_raw) or len(sv_list)
+    else:
+        sv_list = [v for v in _first_list(sv_raw) if isinstance(v, dict) and v.get("text") != "查询数据为空"]
+        sv_total = _safe_total(sv_raw) or len(sv_list)
+    # tax_arrears
+    tax_raw = raw.get("risk_tax_arrears") or {}
+    if _is_api_error(tax_raw) or (isinstance(tax_raw, dict) and tax_raw.get("text") == "查询数据为空"):
+        tax_list: List[Any] = []
+        tax_total = 0
+    else:
+        tax_list = [t for t in _first_list(tax_raw) if isinstance(t, dict) and t.get("text") != "查询数据为空"]
+        tax_total = _safe_total(tax_raw) or len(tax_list)
+    # bankruptcy
+    bk_raw = raw.get("risk_bankruptcy") or {}
+    if _is_api_error(bk_raw) or (isinstance(bk_raw, dict) and bk_raw.get("text") == "查询数据为空"):
+        bk_list: List[Any] = []
+        bk_total = 0
+    elif isinstance(bk_raw, dict) and isinstance(bk_raw.get("brDetailList"), list):
+        bk_list = [b for b in bk_raw["brDetailList"] if isinstance(b, dict)]
+        bk_total = _int(bk_raw.get("brCount")) or len(bk_list)
+    else:
+        bk_list = [b for b in _first_list(bk_raw) if isinstance(b, dict) and b.get("text") != "查询数据为空"]
+        bk_total = _safe_total(bk_raw) or len(bk_list)
     # restrictions: filter "查询数据为空"
     restrictions_raw = raw.get("risk_restrictions") or {}
-    if (
-        isinstance(restrictions_raw, dict)
-        and restrictions_raw.get("text") == "查询数据为空"
+    if _is_api_error(restrictions_raw) or (
+        isinstance(restrictions_raw, dict) and restrictions_raw.get("text") == "查询数据为空"
     ):
         restrictions_list = []
-        restrictions_total = 0
+        restrictions_total = _int(rl.get("limitedTotal")) or 0
     else:
         restrictions_list = [
-            r
-            for r in _first_list(restrictions_raw)
+            r for r in _first_list(restrictions_raw)
             if isinstance(r, dict) and r.get("text") != "查询数据为空"
         ]
-        restrictions_total = _safe_total(restrictions_raw) or len(restrictions_list)
+        restrictions_total = max(_safe_total(restrictions_raw) or len(restrictions_list), _int(rl.get("limitedTotal")) or 0)
     # mortgages: filter "查询数据为空"
     mortgages_raw = raw.get("risk_mortgage") or {}
-    if isinstance(mortgages_raw, dict) and mortgages_raw.get("text") == "查询数据为空":
+    if _is_api_error(mortgages_raw) or (isinstance(mortgages_raw, dict) and mortgages_raw.get("text") == "查询数据为空"):
         mortgages_list = []
         mortgages_total = 0
     else:
         mortgages_list = [
-            r
-            for r in _first_list(mortgages_raw)
+            r for r in _first_list(mortgages_raw)
             if isinstance(r, dict) and r.get("text") != "查询数据为空"
         ]
         mortgages_total = _safe_total(mortgages_raw) or len(mortgages_list)
-    # litigation summary: prefer MCP total over list length
+    # litigation summary: read authoritative totals from risk_litigation + hearings
     hearings_n = hearings_total
+    ed_total = _int(rl.get("edTotal") or rl.get("dishonestCount")) or 0
+    enf_total = _int(rl.get("enforcementTotal") or rl.get("zhixingCount")) or 0
+    jd_total = _int(rl.get("jdTotal")) or 0
+    ca_total = _int(rl.get("caTotal")) or 0
     litigation = {
         "case_count": hearings_n or None,
         "as_defendant": _int(rl.get("asDefendantCount")),
@@ -622,8 +891,11 @@ def normalize_mcp(raw: Mapping[str, Any]) -> Dict[str, Any]:
         "total_amount": _float(rl.get("totalAmount")),
         "hearings_count": hearings_n or None,
         "开庭公告数": hearings_n,
-        "被执行人记录数": restrictions_total,
-        "失信被执行人数": 0,
+        "被执行人记录数": enf_total,
+        "失信被执行人数": ed_total,
+        "限制高消费数": restrictions_total,
+        "裁判文书数": jd_total,
+        "法院公告数": ca_total,
     }
     risk = {
         "_evidence_known": any(
@@ -632,14 +904,10 @@ def normalize_mcp(raw: Mapping[str, Any]) -> Dict[str, Any]:
                     isinstance(rs, dict)
                     and any(
                         rs.get(key) is not None
-                        for key in (
-                            "risk_score",
-                            "riskScore",
-                            "risk_level",
-                            "riskLevel",
-                        )
+                        for key in ("risk_score", "riskScore", "risk_level", "riskLevel")
                     )
                 ),
+                bool(rl),
                 _safe_total(raw.get("risk_hearings")) is not None,
                 bool(hearings_list),
                 _int(penalties_raw.get("punishmentCount")) is not None
@@ -662,16 +930,24 @@ def normalize_mcp(raw: Mapping[str, Any]) -> Dict[str, Any]:
             if isinstance(rs, dict) and rs.get("risk_level")
             else (rs.get("riskLevel") if isinstance(rs, dict) else None)
         ),
+        "risk_reason": list(rs.get("risk_reason") or []) if isinstance(rs, dict) and isinstance(rs.get("risk_reason"), list) else [],
         "credit_level": None,
         "oper_level": None,
         "litigation_level": None,
         "litigation": litigation,
+        "litigation_profile": rl,
         "court_hearings": hearings_list,
         "court_hearings_total": hearings_total,
         "penalties": penalties_list,
         "penalties_total": penalties_total,
         "anomalies": anomalies_list,
         "anomalies_total": len(anomalies_list),
+        "serious_violations": sv_list,
+        "serious_violations_total": sv_total,
+        "tax_arrears": tax_list,
+        "tax_arrears_total": tax_total,
+        "bankruptcy": bk_list,
+        "bankruptcy_total": bk_total,
         "restrictions": restrictions_list,
         "restrictions_total": restrictions_total,
         "mortgages": mortgages_list,
@@ -679,10 +955,15 @@ def normalize_mcp(raw: Mapping[str, Any]) -> Dict[str, Any]:
         "investments_total": investments_total,
     }
 
+    if hearing_paging and hearing_paging.get("collection_mode") == "stratified_page_position":
+        risk["hearing_timing_count"] = hearing_paging["page_size"]
+
     # --- operation ---
     os_ = raw.get("op_scale") or {}
     of = raw.get("op_financing") or {}
     ot = raw.get("op_trends") or {}
+    op_rk_raw = raw.get("op_rankings")
+    op_rk_list = _first_list(op_rk_raw)
     operation = {
         "scale": {
             "staff": os_.get("enterpriseScale") if isinstance(os_, dict) else None,
@@ -694,8 +975,9 @@ def normalize_mcp(raw: Mapping[str, Any]) -> Dict[str, Any]:
         "financing_list": _first_list(of.get("fpFinancingList"))
         if isinstance(of, dict)
         else [],
-        "trends": ot if isinstance(ot, dict) else {},
-        "rankings": _first_list(raw.get("op_rankings")),
+        "trends": ot if (isinstance(ot, dict) and not _is_api_error(ot)) else {},
+        "rankings": op_rk_list,
+        "rankings_total": _safe_total(op_rk_raw) or len(op_rk_list),
     }
 
     # --- patent (专利统计) ---
@@ -780,16 +1062,16 @@ def normalize_mcp(raw: Mapping[str, Any]) -> Dict[str, Any]:
     # --- bidding (招投标) ---
     bid_stats_raw = raw.get("bid_win_stats") or {}
     bid_info_raw = raw.get("bid_info") or {}
-    if isinstance(bid_stats_raw, dict) and bid_stats_raw.get("text") == "查询数据为空":
+    bidding_info_list = [
+        b
+        for b in _first_list(bid_info_raw)
+        if isinstance(b, dict) and b.get("text") != "查询数据为空"
+    ]
+    stats_empty = _is_api_error(bid_stats_raw) or (isinstance(bid_stats_raw, dict) and bid_stats_raw.get("text") == "查询数据为空")
+    if stats_empty and not bidding_info_list:
         bidding = {}
     else:
-        bid_stats_raw = bid_stats_raw if isinstance(bid_stats_raw, dict) else {}
-        bidding_info_list = _first_list(bid_info_raw)
-        bidding_info_list = [
-            b
-            for b in bidding_info_list
-            if isinstance(b, dict) and b.get("text") != "查询数据为空"
-        ]
+        bid_stats_raw = {} if stats_empty else (bid_stats_raw if isinstance(bid_stats_raw, dict) else {})
         winning = _first_list(bid_stats_raw.get("winbidStatList"))
         bid_win_count = sum(
             _int(item.get("count")) or 0
@@ -810,7 +1092,7 @@ def normalize_mcp(raw: Mapping[str, Any]) -> Dict[str, Any]:
 
     # --- news (舆情) ---
     news_raw = raw.get("news_stats") or {}
-    if isinstance(news_raw, dict) and news_raw.get("text") == "查询数据为空":
+    if _is_api_error(news_raw) or (isinstance(news_raw, dict) and news_raw.get("text") == "查询数据为空"):
         news = {}
     else:
         news_raw = news_raw if isinstance(news_raw, dict) else {}
@@ -820,21 +1102,23 @@ def normalize_mcp(raw: Mapping[str, Any]) -> Dict[str, Any]:
             "newsSentimentTrend": _first_list(news_raw.get("newsSentimentTrend")),
         }
 
-    # --- recruitment ---
+    # --- recruitment (gracefully tolerate optional recruitment_* errors) ---
     rp = raw.get("rec_profile") or {}
+    if _is_api_error(rp) or not isinstance(rp, dict):
+        rp = {}
     recruitment = {
-        "current": _int(rp.get("recruitingCurrentCount"))
-        if isinstance(rp, dict)
-        else None,
-        "last_3m": _int(rp.get("recruitingLastThreeMonthCount"))
-        if isinstance(rp, dict)
-        else None,
-        "avg_salary": rp.get("recruitingAvgWorkingSalary")
-        if isinstance(rp, dict)
-        else None,
-        "welfare": _first_list(rp.get("recruitingWelfareList") or rp.get("welfareList"))
-        if isinstance(rp, dict)
-        else [],
+        "current": _int(rp.get("recruitingCurrentCount")),
+        "last_3m": _int(rp.get("recruitingLastThreeMonthCount")),
+        "last_3m_jobs": _int(rp.get("recruitingLastThreeMonthNo")),
+        "avg_salary": rp.get("recruitingAvgWorkingSalary"),
+        "welfare": _first_list(
+            rp.get("benefitList") or rp.get("recruitingWelfareList") or rp.get("welfareList")
+        ),
+        "position_keywords": _first_list(rp.get("recruitingPositionKeyWords")),
+        "business_keywords": _first_list(rp.get("recruitingBusinessKeyWords")),
+        "recruiting_types": _first_list(rp.get("recruitingTypes")),
+        "recruiting_cities": _first_list(rp.get("recruitingCities")),
+        "business_tags": _first_list(rp.get("businessTags")),
     }
 
     return _wrap(
@@ -856,6 +1140,7 @@ def normalize_mcp(raw: Mapping[str, Any]) -> Dict[str, Any]:
         pagination_payloads=raw.get("_pagination_payloads") or {},
         schema_limited=raw.get("_schema_limited") or {},
         detail_max_pages=raw.get("_detail_max_pages"),
+        billing_unconfirmed_sources=pending_sources,
         call_usage=raw.get("_call_usage") or {},
     )
 
@@ -1060,6 +1345,7 @@ def _wrap(
     schema_limited = domain.pop("schema_limited", {})
     detail_max_pages = domain.pop("detail_max_pages", None)
     call_usage = domain.pop("call_usage", {})
+    pending_sources = domain.pop("billing_unconfirmed_sources", [])
     return {
         "_meta": {
             "enterprise": enterprise,
@@ -1070,6 +1356,7 @@ def _wrap(
             "schema_limited": dict(schema_limited),
             "detail_max_pages": detail_max_pages,
             "call_usage": dict(call_usage),
+            **({"billing_unconfirmed_sources": list(pending_sources)} if pending_sources else {}),
         },
         "enterprise": {
             "base": domain.get("base", {}),
@@ -1096,9 +1383,8 @@ def collect_direct(
 ) -> Dict[str, Any]:
     """Collect multi-source data: live MCP (default) or cached reports (dry-run).
 
-    *detail_max_pages* bounds the paid detail pages per paginated interface in
-    live mode (default: one page, DEFAULT_DETAIL_MAX_PAGES); non-positive
-    values are rejected before any real call.
+    An explicit detail_max_pages caps each paginated interface in live mode.
+    An omitted cap allows extra pages when the source can be covered within the configured budget.
     """
     if dry_run:
         return _collect_cache(skills_root, enterprise)

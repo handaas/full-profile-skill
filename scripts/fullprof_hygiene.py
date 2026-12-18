@@ -119,15 +119,18 @@ def clean_full_profile_data(data: Mapping[str, Any]) -> Tuple[Dict[str, Any], Di
     list_targets: Sequence[tuple[str, str, str, Sequence[str], Sequence[str]]] = (
         ("enterprise", "holders", "股东明细", ("name", "holderName", "股东名称"), ()),
         ("enterprise", "investments", "对外投资", ("name", "entName", "被投资企业"), ()),
-        ("enterprise", "main_persons", "主要人员", ("name", "personName", "姓名", "position"), ()),
-        ("risk", "court_hearings", "开庭公告", ("caseNo", "caseNumber", "caCaseNo", "案号", "hearingDate"), ("hearingDate", "courtTime", "publishDate")),
-        ("risk", "restrictions", "限制高消费", ("efCaseNumber", "caseNo", "案号", "efLimitedPersonCasePublishTime"), ("efLimitedPersonCasePublishTime", "publishDate")),
-        ("risk", "penalties", "行政处罚", ("punishId", "penaltyNo", "文号", "punishDecisionDate"), ("punishDecisionDate", "penaltyDate")),
+        ("enterprise", "persons", "主要人员", ("name", "personName", "姓名", "position"), ()),
+        ("risk", "court_hearings", "开庭公告", ("relatedCaseNumber", "caseId", "caseNo", "caseNumber", "caCaseNo", "案号", "publishDate"), ("hearingDate", "courtTime", "publishDate")),
+        ("risk", "restrictions", "限制高消费", ("efCaseNumber", "caseNo", "案号", "efLimitedPersonCasePublishTime"), ("efLimitedPersonCasePublishTime", "efCaseCreateTime", "publishDate")),
+        ("risk", "penalties", "行政处罚", ("punishId", "penaltyNo", "文号", "punishDecisionDate"), ("punishDecisionDate", "penaltyDate", "publishDate")),
         ("risk", "anomalies", "经营异常", ("createReason", "reason", "createDate"), ("createDate", "removeDate", "inDate", "outDate")),
+        ("risk", "serious_violations", "严重违法", ("putReason", "reason", "putDate"), ("putDate", "removeDate", "createDate")),
+        ("risk", "tax_arrears", "欠税公告", ("taxType", "authority", "publishDate"), ("publishDate", "createDate")),
+        ("risk", "bankruptcy", "破产重整", ("brId", "caseNumber", "brHandlingCourt"), ("brPublishDate", "publishDate")),
         ("risk", "mortgages", "动产抵押", ("mortgageRegNum", "登记编号"), ("regDate",)),
-        ("bidding", "bids", "招投标明细", ("biddingId", "title", "biddingPublishTime"), ("biddingPublishTime", "publishTime")),
-        ("operation", "rankings", "上榜记录", ("rankingName", "name", "year"), ()),
-        ("operation", "financing", "融资历程", ("financingRound", "round", "financingDate"), ("financingDate", "date")),
+        ("bidding", "bidding_info", "招投标明细", ("biddingId", "title", "biddingPublishTime", "publishTime"), ("biddingPublishTime", "publishTime")),
+        ("operation", "rankings", "上榜记录", ("rankingListName", "rankingName", "name", "rankingListYear", "year"), ()),
+        ("operation", "financing_list", "融资历程", ("financingSeries", "financingRound", "round", "financingTime", "financingDate"), ("financingTime", "financingDate", "date")),
     )
 
     for dom, key, label, kfields, dfields in list_targets:
@@ -135,6 +138,12 @@ def clean_full_profile_data(data: Mapping[str, Any]) -> Tuple[Dict[str, Any], Di
         if isinstance(sub, Mapping) and isinstance(sub.get(key), list):
             sub_copy = dict(sub)
             c_rows, aud = _clean_list(sub_copy[key], dataset=label, key_fields=kfields, date_fields=dfields)
+            if dom == "risk" and key == "court_hearings" and "hearing_timing_count" in sub_copy:
+                timing_rows, _ = _clean_list(
+                    sub_copy[key][:sub_copy["hearing_timing_count"]],
+                    dataset=label, key_fields=kfields, date_fields=dfields,
+                )
+                sub_copy["hearing_timing_count"] = len(timing_rows)
             sub_copy[key] = c_rows
             cleaned[dom] = sub_copy
             audits.append(aud)

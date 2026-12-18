@@ -65,12 +65,27 @@ def build_full_profile_model(payload: Mapping[str, Any], *, dry_run: bool = Fals
 
     risk_dims = _rows_list(core.get("fp_risk_dims"))
     hearings = _rows_list(core.get("fp_hearings"))
+    rankings = _rows_list(core.get("fp_rankings"))
+    financing = _rows_list(core.get("fp_financing"))
+    risk_dual_track = dict(payload.get("risk_dual_track") or {}) if isinstance(payload.get("risk_dual_track"), Mapping) else {}
+
+    # Patent type breakdown for structural chart
+    inn_map = core.get("fp_innovation") if isinstance(core.get("fp_innovation"), Mapping) else {}
+    patent_breakdown: List[Dict[str, Any]] = []
+    for lbl in ("发明授权", "发明申请", "实用新型", "外观设计"):
+        nv = _num(inn_map.get(lbl))
+        if nv is not None and nv > 0:
+            patent_breakdown.append({"name": lbl, "value": int(nv)})
 
     # Find dynamic shareholder / investment / qualification / other table sections produced by cross_analysis
     shareholders: List[Dict[str, Any]] = []
     investments: List[Dict[str, Any]] = []
     extra_tables: List[Dict[str, Any]] = []
-    seen_known = {"fp_base", "fp_innovation", "fp_bidding", "fp_news", "fp_risk_dims", "fp_hearings", "fp_operation", "fp_recruitment"}
+    seen_known = {
+        "fp_base", "fp_innovation", "fp_bidding", "fp_news",
+        "fp_risk_dims", "fp_hearings", "fp_operation", "fp_recruitment",
+        "fp_rankings", "fp_financing",
+    }
     for spec in sections:
         key = str(spec.get("key") or "")
         body = core.get(key)
@@ -92,7 +107,11 @@ def build_full_profile_model(payload: Mapping[str, Any], *, dry_run: bool = Fals
     # Extract factual domain count snapshot strictly from returned metrics & risk_dims (never fabricate score)
     metric_map = {str(m.get("label")): _text(m.get("value")) for m in metrics}
     factual_counts = []
-    for lbl in ("对外投资", "股东数量", "专利数量", "商标数量", "招投标参与", "舆情总数", "开庭公告", "限制高消费", "行政处罚", "经营异常", "在招岗位"):
+    for lbl in (
+        "对外投资", "股东数量", "专利数量", "商标数量", "招投标参与", "中标记录",
+        "权威上榜", "融资轮次", "在招岗位", "舆情总数", "失信被执行人", "限制高消费",
+        "被执行人", "破产重整", "开庭公告", "行政处罚", "经营异常",
+    ):
         if lbl in metric_map:
             n = _num(metric_map[lbl])
             if n is not None:
@@ -100,7 +119,7 @@ def build_full_profile_model(payload: Mapping[str, Any], *, dry_run: bool = Fals
 
     disclosures: List[str] = [
         f"主体核验状态：{'已确认' if subject_resolved else '未确认（返回线索不得直接归属于目标主体）'} — {_text(subject.get('resolve_reason'))}",
-        f"画像裁决口径：{_text(verdict.get('level'), '事实观察（不评分）')} / 建议：{_text(verdict.get('recommendation'), '逐项人工核验')}。",
+        f"综合评价依据：{_text(verdict.get('level'), '事实观察（不评分）')} / 建议：{_text(verdict.get('recommendation'), '逐项人工核验')}。",
         _text(verdict.get("summary"), "报告仅整理公开事实和上游原始口径，不生成主观综合或专项评分。"),
     ]
     if ds.get("errors") or ds.get("tool_errors"):
@@ -134,7 +153,11 @@ def build_full_profile_model(payload: Mapping[str, Any], *, dry_run: bool = Fals
         "operation_kv": operation_kv,
         "recruitment_kv": recruitment_kv,
         "risk_dims": risk_dims,
+        "risk_dual_track": risk_dual_track,
         "hearings": hearings,
+        "rankings": rankings,
+        "financing": financing,
+        "patent_breakdown": patent_breakdown,
         "extra_tables": extra_tables,
         "insights": insights,
         "rep_records": rep_records,

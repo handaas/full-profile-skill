@@ -18,6 +18,8 @@ import pathlib
 import sys
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from mcp_server_wrapper import local_stdio_env
+
 
 _SERVER_MAP = {
     "enterprise-risk": ("ENTERPRISE_RISK", "enterprise-risk-mcp-server"),
@@ -262,13 +264,19 @@ class _SiblingClient:
             if conn["mode"] == "remote":
                 import httpx
                 from mcp.client.streamable_http import streamable_http_client
+                from multi_mcp_client import _make_sse_safe_http_client
 
                 headers: Dict[str, str] = {}
                 tok = conn.get("token", "")
                 if tok and "token=" not in conn["url"]:
                     headers["Authorization"] = f"Bearer {tok}"
                 hc = await self._stack.enter_async_context(
-                    httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(60, read=120), follow_redirects=True)
+                    _make_sse_safe_http_client(
+                        httpx,
+                        headers=headers,
+                        timeout=httpx.Timeout(60, read=120),
+                        follow_redirects=True,
+                    )
                 )
                 streams = await self._stack.enter_async_context(streamable_http_client(url=conn["url"], http_client=hc))
                 r, w, *_ = streams
@@ -277,8 +285,8 @@ class _SiblingClient:
 
                 spath = pathlib.Path(conn["server_path"])
                 cwd = str(spath.resolve().parents[1])
-                wrapper = str(pathlib.Path(__file__).resolve().parents[2] / "assets" / "mcp_server_wrapper.py")
-                params = StdioServerParameters(command=_sys_exec(), args=[wrapper, str(spath)], env=None, cwd=cwd)
+                wrapper = str(pathlib.Path(__file__).resolve().parent / "mcp_server_wrapper.py")
+                params = StdioServerParameters(command=_sys_exec(), args=[wrapper, str(spath)], env=local_stdio_env(), cwd=cwd)
                 streams = await self._stack.enter_async_context(stdio_client(params))
                 r, w, *_ = streams
             session = await self._stack.enter_async_context(ClientSession(r, w))
@@ -313,6 +321,8 @@ def _pick_affiliates(
     out: List[Dict[str, str]] = []
     seen: set[str] = {enterprise}
 
+    from cross_analysis import format_source_ratio
+
     def _add(name: Any, rel: str, ratio: Any, status: Any) -> None:
         n = _text(name)
         if not n or n == "-" or n in seen:
@@ -325,7 +335,7 @@ def _pick_affiliates(
         out.append({
             "name": n,
             "relation": rel,
-            "ratio": _text(ratio) or "-",
+            "ratio": format_source_ratio(ratio),
             "status": _text(status) or "-",
         })
 
@@ -346,7 +356,7 @@ def _pick_affiliates(
             _add(
                 sh.get("name") or sh.get("holderName") or sh.get("股东名称"),
                 "机构股东/上层关联",
-                sh.get("ratio") or sh.get("fundedRatio") or sh.get("持股比例"),
+                sh.get("shareHoldingRatio") if sh.get("shareHoldingRatio") is not None else (sh.get("ratio") or sh.get("fundedRatio") or sh.get("持股比例")),
                 "存续参考",
             )
     return out[:max_entities]
@@ -399,12 +409,15 @@ async def _probe_async(affiliates: Sequence[Mapping[str, str]]) -> Dict[str, Any
             latest_bid = _text(bid_items[0].get("title") or bid_items[0].get("projectName"), limit=40) if bid_items else "-"
             synergy = "商业招采活跃" if bid_total >= 5 else ("存在招采触点" if bid_total >= 1 else "暂无公开标讯")
 
+            sc_val = sc.get("score") if sc.get("score") is not None else sc.get("risk_score")
+            if sc_val is None:
+                sc_val = sc.get("riskScore")
             return {
                 "enterprise": nm,
                 "relation": aff["relation"],
                 "ratio": aff["ratio"],
                 "oper_status": aff["status"],
-                "risk_score": str(sc.get("score") or sc.get("risk_score") or "-"),
+                "risk_score": str(sc_val) if sc_val is not None else "-",
                 "risk_level": _text(sc.get("riskLevel") or sc.get("risk_level") or sc.get("grade")) or "-",
                 "risk_flags": "、".join(flags) or "暂无司法红线",
                 "contagion_level": contagion,

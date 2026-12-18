@@ -1,0 +1,41 @@
+[
+  {
+    "feature": "current_dishonesty",
+    "layout": "review",
+    "ink": "482F3A",
+    "accent": "8E3D4B",
+    "overview": [
+      32,
+      39,
+      65
+    ],
+    "focus": [
+      "风险类别",
+      "最新日期",
+      "涉及条数",
+      "核验状态"
+    ],
+    "bars": [
+      "涉及条数"
+    ]
+  },
+  {
+    "layout": "analysis",
+    "ink": "1A3750",
+    "accent": "225D84",
+    "overview": [
+      31,
+      44,
+      61
+    ],
+    "focus": [
+      "当前值",
+      "持股/投资比例",
+      "披露值",
+      "关联主体名称"
+    ],
+    "bars": [
+      "持股/投资比例"
+    ]
+  }
+]

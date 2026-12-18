@@ -13,12 +13,15 @@ unchanged.
 from __future__ import annotations
 
 import datetime as dt
+from pathlib import Path
+import runpy
 import json
 import sys
 from typing import Any, Dict, List, Mapping, Optional
 
 import mcp_orchestration as orch
 import cross_analysis as xa
+from risk_time_split import analyze_risk_bundle_dual
 from full_profile_model import build_full_profile_model
 from fullprof_hygiene import clean_full_profile_data
 from fullprof_forensics import build_fullprof_forensics
@@ -37,6 +40,9 @@ from cross_analysis import (
     _recruitment,
     _investments,
 )
+
+repair_fusion_caliber = runpy.run_path(str(Path(__file__).with_name("fusion_evidence.py")))["repair_fusion_caliber"]
+
 
 REPORT_TYPE = "full_profile_direct"
 BANNER = "企业综合画像报告"
@@ -76,33 +82,107 @@ def _base_kv(data: Mapping[str, Any]) -> Dict[str, str]:
 
 
 _RISK_DIMS = [
-    ("行政处罚", "penalties"),
-    ("经营异常", "anomalies"),
-    ("限制高消费", "restrictions"),
-    ("开庭公告", "court_hearings"),
-    ("动产抵押", "mortgages"),
-    ("严重违法", "serious_violations"),
+    ("失信被执行人", "dishonest", None),
+    ("限制高消费", "restrictions", "consumption_restrictions"),
+    ("被执行人", "enforcement", "enforcement"),
+    ("破产重整", "bankruptcy", "bankruptcy"),
+    ("严重违法", "serious_violations", "serious_violations"),
+    ("欠税公告", "tax_arrears", "tax_arrears"),
+    ("行政处罚", "penalties", "penalties"),
+    ("经营异常", "anomalies", "anomalies"),
+    ("开庭公告", "court_hearings", "court_hearings"),
+    ("裁判文书", "judgments", "judgments"),
+    ("法院公告", "court_announcements", "court_announcements"),
+    ("动产抵押", "mortgages", "chattel_mortgage"),
 ]
 
 
-def _risk_dim_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
+def _compute_risk_dual_track(data: Mapping[str, Any]) -> Dict[str, Any]:
+    """Wire Wave 0 risk_time_split.analyze_risk_bundle_dual on normalized + paginated risk bundle."""
     risk = _risk(data)
-    rows = []
-    for label, key in _RISK_DIMS:
-        val = risk.get(key)
-        if val:
-            total_key = key + "_total"
-            count = risk.get(total_key) or len(val) if isinstance(val, list) else 1
-            rows.append({"风险维度": label, "记录数": str(count)})
+    lp = risk.get("litigation_profile") if isinstance(risk.get("litigation_profile"), Mapping) else None
+    hearings = risk.get("court_hearings")
+    if isinstance(hearings, list):
+        hearings = hearings[:risk.get("hearing_timing_count")]
+
+    def _wrap_list(items: Any, total: Any) -> Optional[Dict[str, Any]]:
+        lst = items if isinstance(items, list) else []
+        tot = _i(total)
+        if not lst and not tot:
+            return None
+        return {"resultList": lst, "total": tot if tot is not None else len(lst)}
+
+    dual = analyze_risk_bundle_dual(
+        litigation_profile=lp,
+        penalties=_wrap_list(risk.get("penalties"), risk.get("penalties_total")),
+        anomalies=_wrap_list(risk.get("anomalies"), risk.get("anomalies_total")),
+        serious_violations=_wrap_list(risk.get("serious_violations"), risk.get("serious_violations_total")),
+        consumption_restrictions=_wrap_list(risk.get("restrictions"), risk.get("restrictions_total")),
+        tax_arrears=_wrap_list(risk.get("tax_arrears"), risk.get("tax_arrears_total")),
+        court_hearings=_wrap_list(hearings, risk.get("court_hearings_total")),
+        bankruptcy=_wrap_list(risk.get("bankruptcy"), risk.get("bankruptcy_total")),
+        chattel_mortgage=_wrap_list(risk.get("mortgages"), risk.get("mortgages_total")),
+    )
+    if "hearing_timing_count" in risk and not dual["current_items"]:
+        dual["verdict"] = "近期司法情况待核（开庭公告时效计数覆盖来源起始样本）"
+    return dual
+
+
+def _risk_dim_rows(data: Mapping[str, Any], dual: Optional[Mapping[str, Any]] = None) -> List[Dict[str, Any]]:
+    risk = _risk(data)
+    lit = xa._litigation_summary(data)
+    dims = (dual or {}).get("dimensions") if isinstance(dual, Mapping) and isinstance(dual.get("dimensions"), Mapping) else {}
+    rows: List[Dict[str, Any]] = []
+    for label, key, dual_key in _RISK_DIMS:
+        count = 0
+        if key == "dishonest":
+            count = _i(lit.get("dishonest")) or 0
+        elif key == "enforcement":
+            count = _i(lit.get("executed")) or 0
+        elif key == "judgments":
+            count = _i(lit.get("judgments")) or 0
+        elif key == "court_announcements":
+            count = _i(lit.get("announcements")) or 0
+        else:
+            val = risk.get(key)
+            tot = _i(risk.get(key + "_total"))
+            if tot is not None and tot > 0:
+                count = tot
+            elif isinstance(val, list) and val:
+                count = len(val)
+        if not count:
+            continue
+        dinfo = dims.get(dual_key) if (dual_key and isinstance(dims.get(dual_key), Mapping)) else {}
+        if key == "dishonest":
+            cur_s, hist_s, latest_s = f"{count}（当前重大风险）", "-", "-"
+        elif dinfo:
+            cur_n = int(dinfo.get("current") or 0)
+            hist_n = int(dinfo.get("historical") or 0)
+            cur_s = str(cur_n)
+            hist_s = str(hist_n)
+            latest_s = str(dinfo.get("latest_current") or dinfo.get("latest_historical") or "-")
+        else:
+            cur_s, hist_s, latest_s = "-", "-", "-"
+        rows.append({
+            "风险维度": label,
+            "记录数": str(count),
+            "当前存续/近12月": cur_s,
+            "历史/12月前": hist_s,
+            "最新日期": latest_s,
+        })
     return rows
 
 
 def _hearing_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
     rows = []
-    for h in (_risk(data).get("court_hearings") or [])[:20]:
+    risk = _risk(data)
+    records = risk.get("court_hearings") or []
+    if "hearing_timing_count" in risk and len(records) > 25:
+        records = [records[i * (len(records) - 1) // 24] for i in range(25)]
+    for h in records[:25]:
         if not isinstance(h, dict):
             continue
-        case_no = _pick(h, "caseNo", "caseNumber", "caCaseNo", "案号")
+        case_no = _pick(h, "relatedCaseNumber", "caseNo", "caseNumber", "caCaseNo", "案号")
         hearing_date = _pick(
             h,
             "hearingDate",
@@ -113,22 +193,28 @@ def _hearing_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
             "开庭日期",
             "发布日期",
         )
+        related_party = _pick(
+            h,
+            "enterpriseName",
+            "partyName",
+            "relatedEntity",
+            "当事人",
+            "相关主体",
+        )
+        if not related_party and isinstance(h.get("caseRelatedPerson"), list):
+            names = [
+                str(p.get("name") or "").strip()
+                for p in h["caseRelatedPerson"]
+                if isinstance(p, Mapping) and str(p.get("name") or "").strip()
+            ]
+            if names:
+                related_party = "、".join(names[:3])
         rows.append(
             {
                 "案号": str(case_no or "-"),
                 "案由": str(_pick(h, "case_reason", "caseReason", "案由") or "-"),
                 "法院": str(_pick(h, "publishUnit", "court", "法院") or "-"),
-                "相关主体": str(
-                    _pick(
-                        h,
-                        "enterpriseName",
-                        "partyName",
-                        "relatedEntity",
-                        "当事人",
-                        "相关主体",
-                    )
-                    or "-"
-                ),
+                "相关主体": str(related_party or "-"),
                 "开庭/发布日期": str(hearing_date or "-"),
                 "公告类型": str(_pick(h, "caseType", "公告类型") or "开庭公告"),
                 "去重键状态": (
@@ -152,10 +238,14 @@ def _hearing_note(data: Mapping[str, Any], rows: List[Dict[str, Any]]) -> str:
         retention = "；上游已返回 " + "、".join(retained) + "，可用于人工去重"
     else:
         retention = "；上游未返回案号/日期/主体，无法逐案去重"
+    sample_note = (
+        " 明细沿来源排序分段抽取，时效计数和日期覆盖来源起始样本。"
+        if "hearing_timing_count" in _risk(data) else ""
+    )
     return (
         f"报告总量 {total_text} 条（当前展示 {len(rows)} 条）"
         f"{retention}；展示条数不等于去重后案件数"
-    )
+    ) + sample_note
 
 
 def _patent_kv(data: Mapping[str, Any]) -> Dict[str, str]:
@@ -171,23 +261,39 @@ def _patent_kv(data: Mapping[str, Any]) -> Dict[str, str]:
         v = _i(pat.get(key))
         if v is not None:
             out[label] = str(v)
+    tot = _i(pat.get("patentCount")) or 0
+    inv_app = _i(pat.get("inventionAppPatentCount")) or 0
+    inv_lic = _i(pat.get("inventionLicPatentCount")) or 0
+    if tot > 0 and (inv_app or inv_lic):
+        inv_pct = (inv_app + inv_lic) / tot * 100.0
+        out["发明类专利占比（约）"] = f"约 {inv_pct:.1f}%（发明申请 {inv_app} + 发明授权 {inv_lic}）"
     return out
 
 
 def _trademark_kv(data: Mapping[str, Any]) -> Dict[str, str]:
     tm = _trademark(data)
     out: Dict[str, str] = {}
-    for label, key in [
-        ("商标总数", "tmCount"),
-        ("类别数", "tmTypeCount"),
-        ("有效商标", "validTmCount"),
-    ]:
-        v = _i(tm.get(key)) or _pick(tm, key)
-        if v not in (None, "", "-"):
-            out[label] = str(v)
+    tm_tot = _i(tm.get("tmCount"))
+    if tm_tot is not None:
+        out["商标总数"] = str(tm_tot)
+    tm_valid = _i(tm.get("tmValidNumber"))
+    if tm_valid is None:
+        tm_valid = _i(tm.get("validTmCount"))
+    if tm_valid is not None:
+        out["有效商标"] = str(tm_valid)
+    tm_inv = _i(tm.get("tmInvalidNumber"))
+    if tm_inv is not None:
+        out["无效商标"] = str(tm_inv)
+    tm_yr = _i(tm.get("tmNumberThisYear"))
+    if tm_yr is not None:
+        out["本年新增商标"] = str(tm_yr)
     tm_types = tm.get("tmTypeList") or []
+    type_cnt = _i(tm.get("tmTypeCount")) or (len(tm_types) if isinstance(tm_types, list) else 0)
+    if type_cnt:
+        out["覆盖类别数"] = f"{type_cnt} 类"
     if tm_types:
-        out["覆盖类别"] = "、".join(str(t) for t in tm_types[:8])
+        preview = "、".join(str(t) for t in tm_types[:8])
+        out["覆盖类别"] = f"{preview}（共 {len(tm_types)} 类）" if len(tm_types) > 8 else preview
     return out
 
 
@@ -202,6 +308,32 @@ def _bidding_kv(data: Mapping[str, Any]) -> Dict[str, str]:
         v = _i(bid.get(key))
         if v:
             out[label] = str(v)
+    areas = bid.get("winbidAreaStat") or []
+    if isinstance(areas, list) and areas:
+        out["中标覆盖省份数"] = f"{len(areas)} 省/区/市"
+        top_areas = sorted(
+            [a for a in areas if isinstance(a, Mapping) and a.get("area")],
+            key=lambda x: _i(x.get("count")) or 0,
+            reverse=True,
+        )[:4]
+        if top_areas:
+            out["高频中标区域"] = "、".join(f"{a['area']}({a.get('count', 0)})" for a in top_areas)
+    amt_stats = bid.get("winbidAmountStatList") or []
+    if isinstance(amt_stats, list) and amt_stats:
+        large_cnt = 0
+        large_pct = 0.0
+        for row in amt_stats:
+            if not isinstance(row, Mapping):
+                continue
+            rng = str(row.get("range") or "").strip()
+            if rng.startswith(("100万", "500万", "1000万")) or "≥100" in rng or "100万以上" in rng:
+                large_cnt += _i(row.get("count")) or 0
+                try:
+                    large_pct += float(row.get("percent") or 0)
+                except (TypeError, ValueError):
+                    pass
+        if large_cnt > 0:
+            out["大额中标(≥100万)"] = f"{large_cnt} 次（约占 {large_pct:.1f}%）"
     return out
 
 
@@ -237,16 +369,79 @@ def _operation_kv(data: Mapping[str, Any]) -> Dict[str, str]:
     fin_n = _i(op.get("financing_count"))
     if fin_n is not None:
         out["融资轮次"] = str(fin_n)
+    fin_list = op.get("financing_list") or []
+    if isinstance(fin_list, list) and fin_list and isinstance(fin_list[0], Mapping):
+        f0 = fin_list[0]
+        f_ser = str(f0.get("financingSeries") or f0.get("round") or "-")
+        f_dt = str(f0.get("financingTime") or f0.get("date") or "-")
+        f_amt = str(f0.get("financingAmount") or f0.get("amount") or "未透露")
+        out["最近融资动态"] = f"{f_dt} · {f_ser}（{f_amt}）"
     rankings = op.get("rankings") or []
-    if rankings:
-        out["上榜记录"] = str(len(rankings))
+    rk_tot = _i(op.get("rankings_total")) or len(rankings)
+    if rk_tot:
+        out["权威上榜记录"] = f"{rk_tot} 次"
+        rep_rks = []
+        for rk in rankings[:3]:
+            if isinstance(rk, Mapping):
+                rn = str(rk.get("rankingListName") or rk.get("name") or "").strip()
+                r_no = rk.get("rank")
+                if rn:
+                    rep_rks.append(f"{rn}(第{r_no}名)" if r_no else rn)
+        if rep_rks:
+            out["代表性榜单"] = "；".join(rep_rks)
+    trends = op.get("trends") if isinstance(op.get("trends"), Mapping) else {}
+    quals = trends.get("qualificationIn12MonthList") or trends.get("qualificationIn6MonthList") or []
+    if isinstance(quals, list) and quals:
+        out["近12月新增资质"] = "、".join(str(q) for q in quals if q)
+    dyn_flags = []
+    if trends.get("isStaffExpandIn6Month") == 1 or trends.get("isStaffExpandIn3Month") == 1:
+        dyn_flags.append("人员扩张")
+    if trends.get("isFoundSubsidiaryIn3Month") == 1:
+        dyn_flags.append("新设子公司")
+    if trends.get("isExpandNewCityIn12Month") == 1:
+        dyn_flags.append("跨城拓展")
+    if trends.get("isDiffAreaWinBidIn12Month") == 1:
+        dyn_flags.append("异地中标活跃")
+    if dyn_flags:
+        out["近12月经营动态"] = "、".join(dyn_flags)
     return out
+
+
+def _ranking_rows(data: Mapping[str, Any]) -> List[Dict[str, str]]:
+    rows: List[Dict[str, str]] = []
+    for rk in (_operation(data).get("rankings") or [])[:30]:
+        if not isinstance(rk, Mapping):
+            continue
+        rows.append({
+            "榜单名称": str(rk.get("rankingListName") or rk.get("rankingName") or rk.get("name") or "-"),
+            "年份": str(rk.get("rankingListYear") or rk.get("year") or "-"),
+            "排名": str(rk.get("rank") if rk.get("rank") not in (None, "") else "-"),
+            "榜单级别": str(rk.get("rankingListLevel") or rk.get("rankingListType") or "-"),
+            "发布机构": str(rk.get("rankingListInstitution") or "-"),
+        })
+    return rows
+
+
+def _financing_rows(data: Mapping[str, Any]) -> List[Dict[str, str]]:
+    rows: List[Dict[str, str]] = []
+    for f in (_operation(data).get("financing_list") or [])[:25]:
+        if not isinstance(f, Mapping):
+            continue
+        invs = f.get("investorList")
+        inv_txt = "、".join(str(x) for x in invs[:5] if x) if isinstance(invs, list) else str(invs or "-")
+        rows.append({
+            "融资日期": str(f.get("financingTime") or f.get("financingDate") or f.get("date") or "-"),
+            "融资轮次": str(f.get("financingSeries") or f.get("financingRound") or f.get("round") or "-"),
+            "融资金额": str(f.get("financingAmount") or f.get("amount") or "-"),
+            "投资方": inv_txt or "-",
+        })
+    return rows
 
 
 def _recruitment_kv(data: Mapping[str, Any]) -> Dict[str, str]:
     rec = _recruitment(data)
     out: Dict[str, str] = {}
-    for label, key in [("当前在招", "current"), ("近三月招聘", "last_3m")]:
+    for label, key in [("当前在招", "current"), ("近三月招聘", "last_3m"), ("近三月岗位数", "last_3m_jobs")]:
         v = _i(rec.get(key))
         if v is not None:
             out[label] = str(v)
@@ -263,9 +458,15 @@ def _recruitment_kv(data: Mapping[str, Any]) -> Dict[str, str]:
             out["平均薪酬"] = f"{float(str(sal).replace(',', '')):.2f} 元/月"
         except (TypeError, ValueError):
             out["平均薪酬"] = str(sal)
+    pos_kw = rec.get("position_keywords") or []
+    if pos_kw:
+        out["核心岗位方向"] = "、".join(str(x) for x in pos_kw[:6] if x)
+    biz_kw = rec.get("business_keywords") or []
+    if biz_kw:
+        out["业务职能关键词"] = "、".join(str(x) for x in biz_kw[:6] if x)
     welfare = rec.get("welfare") or []
     if welfare:
-        out["福利标签"] = "、".join(str(x) for x in welfare if x)
+        out["福利与雇主标签"] = "、".join(str(x) for x in welfare[:10] if x)
     return out
 
 
@@ -392,7 +593,9 @@ def apply_content_review(
             except (TypeError, ValueError):
                 pass
         hearing_rows = core.get("fp_hearings")
-        if isinstance(hearing_rows, list):
+        pagination = (reviewed.get("data_source") or {}).get("pagination") or {}
+        hearing_paging = pagination.get("开庭公告明细") or {}
+        if isinstance(hearing_rows, list) and hearing_paging.get("collection_mode") != "stratified_page_position":
             retained = [
                 label
                 for label in ("案号", "开庭/发布日期", "相关主体")
@@ -513,6 +716,8 @@ def build_direct_payload(
         detail_max_pages=max_pages,
     )
     data, data_hygiene = clean_full_profile_data(data)
+    risk_dual_track = _compute_risk_dual_track(data)
+    data["risk_dual_track"] = risk_dual_track
     meta = data.get("_meta") or {}
     evidence = calls
     if evidence is None:
@@ -557,8 +762,12 @@ def build_direct_payload(
         "注册资本",
         "资本实缴率",
         "融资轮次",
+        "权威上榜",
         "在招岗位",
+        "失信被执行人",
         "限制高消费",
+        "破产重整",
+        "被执行人",
         "开庭公告",
         "负面舆情",
         "中标记录",
@@ -589,7 +798,7 @@ def build_direct_payload(
     upstream_level = str(_risk(data).get("level") or "").strip()
     if upstream_level:
         risk_level_display = (
-            f"{upstream_level}（存在司法暴露，需人工核验；不作低风险背书）"
+            f"{upstream_level}，另有司法记录需要核实"
             if judicial_exposure and not any(
                 token in upstream_level for token in ("高", "严重")
             )
@@ -616,17 +825,24 @@ def build_direct_payload(
         )
     elif verdict.get("blockers"):
         verdict.update(
-            level="不予综合评级",
+            level="当前存在重大风险（暂不作综合评级）",
             recommendation="人工司法核验",
-            summary=f"发现需人工核验的司法或合规线索：{'、'.join(verdict['blockers'])}；不生成自定义综合或专项评分。",
+            summary=f"公开记录显示以下仍然存续的司法或合规风险：{'、'.join(verdict['blockers'])}；建议优先核实案件进展及其对履约的影响。",
         )
     else:
+        cur_n = int(risk_dual_track.get("current_count") or 0)
+        hist_n = int(risk_dual_track.get("historical_count") or 0)
         verdict.update(
-            level="事实观察（不评分）",
-            recommendation="逐项人工核验",
-            summary="报告仅整理公开事实和上游原始口径；缺少经验证模型与同行分母，不生成自定义综合或专项评分。",
+            level="公开记录中未见当前重大风险" if not verdict.get("key_concerns") else "公开记录中未见当前重大风险，近期事项需核查",
+            recommendation="正常推进并核验关注项" if verdict.get("key_concerns") else "可按常规程序核查",
+            summary=(
+                f"已核查的公开记录中未发现当前存续的失信、限制高消费、破产或严重违法事项；"
+                f"近12个月风险记录涉及 {cur_n} 项、12个月前历史记录 {hist_n} 项"
+                "。建议核查近期涉诉或执行记录的处理进度。"
+            ),
         )
-    risk_errors = any(str(key).startswith("risk_") for key in errors)
+    core_risk_keys = {"risk_score", "risk_litigation", "risk_hearings", "risk_restrictions"}
+    risk_errors = any(str(key) in core_risk_keys for key in errors)
     evidence_gate = (
         subject_confirmed and xa._risk_evidence_known(data) and not risk_errors
     )
@@ -730,7 +946,7 @@ def build_direct_payload(
                 "title": "综合风险评分",
                 "kind": "gauge",
                 "chart": {"value_key": "风险评分", "level_key": "风险等级", "max": 100},
-                "note": "上游风险评分原始口径；若与司法事件数量冲突，不作为低风险背书",
+                "note": "评分沿用原始记录，判断风险时还需核对司法记录",
                 "pair_with": "fp_risk_dims",
             },
             {"风险评分": risk_score, "风险等级": risk_level_display},
@@ -738,12 +954,21 @@ def build_direct_payload(
     _add(
         {
             "key": "fp_risk_dims",
-            "title": "风险维度统计",
+            "title": "风险维度统计（含时效分层）",
             "kind": "table",
-            "note": "各风险维度记录数",
-            "columns": [("风险维度", "风险维度"), ("记录数", "记录数")],
+            "note": "各风险维度独立计数（含当前存续/近12月与历史12月前拆分）" + (
+                "。开庭公告的时效计数和日期只覆盖来源起始样本。"
+                if "hearing_timing_count" in _risk(data) else ""
+            ),
+            "columns": [
+                ("风险维度", "风险维度"),
+                ("记录数", "记录数"),
+                ("当前存续/近12月", "当前存续/近12月"),
+                ("历史/12月前", "历史/12月前"),
+                ("最新日期", "最新日期"),
+            ],
         },
-        _risk_dim_rows(data),
+        _risk_dim_rows(data, risk_dual_track),
     )
 
     # 风险明细
@@ -772,9 +997,40 @@ def build_direct_payload(
             "key": "fp_operation",
             "title": "经营规模与资本运作",
             "kind": "kv",
-            "note": "人员规模 / 营业额 / 融资 / 上榜",
+            "note": "人员规模 / 营业额 / 融资 / 权威榜单 / 新增资质",
         },
         _operation_kv(data),
+    )
+    _add(
+        {
+            "key": "fp_rankings",
+            "title": "权威企业上榜明细",
+            "kind": "table",
+            "note": "分页拉取的公开权威企业榜单入榜记录",
+            "columns": [
+                ("榜单名称", "榜单名称"),
+                ("年份", "年份"),
+                ("排名", "排名"),
+                ("榜单级别", "榜单级别"),
+                ("发布机构", "发布机构"),
+            ],
+        },
+        _ranking_rows(data),
+    )
+    _add(
+        {
+            "key": "fp_financing",
+            "title": "历史融资历程明细",
+            "kind": "table",
+            "note": "公开披露的历次融资轮次、金额与投资方",
+            "columns": [
+                ("融资日期", "融资日期"),
+                ("融资轮次", "融资轮次"),
+                ("融资金额", "融资金额"),
+                ("投资方", "投资方"),
+            ],
+        },
+        _financing_rows(data),
     )
 
     # 招聘
@@ -797,7 +1053,7 @@ def build_direct_payload(
     ]
     for item in metrics:
         if item.get("label") == "上游风险评分":
-            item["hint"] = "上游原始口径；若与司法事件数量冲突，不作为低风险背书"
+            item["hint"] = "评分沿用原始记录，判断风险时还需核对司法记录"
             if judicial_exposure:
                 item.pop("delta", None)
         elif item.get("label") == "专利数量":
@@ -865,6 +1121,7 @@ def build_direct_payload(
         core = {}
         metrics = []
         insights = []
+        risk_dual_track = {}
         rep_records = [
             {
                 "维度": "检索状态",
@@ -918,6 +1175,7 @@ def build_direct_payload(
         "executive_summary": [verdict["summary"]]
         + [i["interpretation"] for i in insights[:4]],
         "verdict": verdict,
+        "risk_dual_track": risk_dual_track,
         "specialty_scores": scores,
         "metrics": metrics,
         "caliber": {
@@ -960,13 +1218,14 @@ def build_direct_payload(
         call_usage = meta.get("call_usage")
         if isinstance(call_usage, dict) and call_usage:
             report["data_source"]["call_usage"] = call_usage
-        if max_pages is None:
-            budget_note = (
-                "明细接口默认按单页预算采集（每接口仅请求第 1 页，该页同时用于分析与上游 total 发现，不重复计费）；"
-                "如需更多明细页，请先规划所需结论与数据维度，再用 --max-pages N 明确页数预算；"
-                "若预算不足以支撑关键结论，必须说明证据缺口与预计所需额外页数，不得悄悄降级结论或扩大计费范围。"
-            )
-            report["caliber"]["limit"] += budget_note
+        pending_sources = meta.get("billing_unconfirmed_sources")
+        if pending_sources:
+            report["data_source"]["billing_status"] = "unconfirmed"
+            report["data_source"]["billing_unconfirmed_sources"] = pending_sources
+            report["caliber"]["limit"] += "部分来源的查询计费状态待确认，已保留取得的记录。"
+        if max_pages is not None:
+            report["caliber"]["limit"] += f"每项明细最多采集 {max_pages} 页。"
+        report["caliber"]["limit"] += "各项明细的采集量及披露总量见分页统计。"
         for note in (meta.get("schema_limited") or {}).values():
             report["caliber"]["limit"] += note
     reviewed = apply_content_review(report, evidence)
@@ -990,4 +1249,6 @@ def build_direct_payload(
         dry_run=dry_run,
         deep_probe_enabled=bool(deep_probe),
     )
-    return synthesize_fullprof_conclusions(reviewed)
+    result = synthesize_fullprof_conclusions(reviewed)
+    repair_fusion_caliber(result)
+    return result

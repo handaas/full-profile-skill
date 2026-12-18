@@ -146,18 +146,25 @@ def _litigation(data: Mapping[str, Any]) -> Dict[str, Any]:
 def _litigation_summary(data: Mapping[str, Any]) -> Dict[str, Any]:
     risk = _risk(data)
     lit = _litigation(data)
+    lp = risk.get("litigation_profile") if isinstance(risk.get("litigation_profile"), Mapping) else {}
     hearings = _i(risk.get("court_hearings_total"))
-    executed = _i(risk.get("restrictions_total"))
+    restrictions = _i(risk.get("restrictions_total"))
+    executed = _i(lit.get("被执行人记录数"))
+    if executed is None:
+        executed = _i(lp.get("enforcementTotal") or lp.get("zhixingCount"))
+    if executed is None:
+        executed = restrictions
     case_count = _i(lit.get("case_count") or lit.get("caseCount"))
     defendant = _i(lit.get("as_defendant") or lit.get("asDefendant"))
     plaintiff = _i(lit.get("as_plaintiff") or lit.get("asPlaintiff"))
-    announcements = _i(lit.get("法院公告数"))
-    judgments = _i(lit.get("裁判文书数"))
-    dishonest = _i(lit.get("失信被执行人数"))
+    announcements = _i(lit.get("法院公告数") if lit.get("法院公告数") is not None else lp.get("caTotal"))
+    judgments = _i(lit.get("裁判文书数") if lit.get("裁判文书数") is not None else lp.get("jdTotal"))
+    dishonest = _i(lit.get("失信被执行人数") if lit.get("失信被执行人数") is not None else (lp.get("edTotal") or lp.get("dishonestCount")))
     known = any(
         v is not None and v > 0
         for v in (
             hearings,
+            restrictions,
             executed,
             case_count,
             defendant,
@@ -176,6 +183,7 @@ def _litigation_summary(data: Mapping[str, Any]) -> Dict[str, Any]:
             "announcements": None,
             "judgments": None,
             "executed": None,
+            "restrictions": None,
             "dishonest": None,
             "has_role_detail": False,
         }
@@ -189,6 +197,7 @@ def _litigation_summary(data: Mapping[str, Any]) -> Dict[str, Any]:
         "announcements": announcements,
         "judgments": judgments,
         "executed": executed,
+        "restrictions": restrictions,
         "dishonest": dishonest,
         "has_role_detail": defendant is not None or plaintiff is not None,
     }
@@ -546,7 +555,7 @@ def specialty_scores(data: Mapping[str, Any]) -> Dict[str, Any]:
         "average": avg,
         "rating_eligible": eligible,
         "minimum_domains": 5,
-        "gate_reason": None if eligible else "主体、关键域或司法风险门禁未满足",
+        "gate_reason": None if eligible else "主体、关键资料或司法风险尚未核实",
     }
 
 
@@ -603,7 +612,7 @@ def insight_risk_scale(data: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         parts.append(f"限高 {restrictions} 条")
     severe = (hearings or 0) >= 100 or (restrictions or 0) > 0
     interp = (
-        "司法暴露触发人工核验门禁；上游等级与事件数量分别展示，不以数值方向互相推翻。"
+        "司法记录需人工核实。数据来源提供的风险等级与事件数量分别列示。"
         if severe
         else "仅作公开风险线索，不能据投资展示样本或上游分值直接评价总体风险。"
     )
@@ -666,7 +675,7 @@ def insight_expansion_risk(data: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         activities.append("融资活动存在")
     activity_fact = "、".join(activities) if activities else "未见正值招聘或融资活动"
     if (hearings or 0) >= 100 or (restrictions or 0) > 0:
-        interp = f"{activity_fact}；司法暴露触发人工核验门禁，不能评价为健康扩张。"
+        interp = f"{activity_fact}；需核验司法记录及其对日常经营的影响。"
     else:
         interp = f"{activity_fact}；相关指标缺少统一时点、现金流和负债数据，仅作公开事实线索。"
     return {
@@ -706,24 +715,40 @@ def _first_list(value: Any) -> List[Any]:
     return [value]
 
 
+def _share_count_text(value: Any) -> str:
+    if value in (None, "", "-"):
+        return "-"
+    try:
+        fv = float(str(value).replace(",", ""))
+        if fv >= 1e8:
+            return f"{fv / 1e8:.2f}亿股"
+        if fv >= 1e4:
+            return f"{fv / 1e4:.0f}万股"
+        return f"{fv:.0f}股"
+    except (TypeError, ValueError):
+        return str(value)
+
+
 def _holder_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
     rows = []
     for h in _holders(data)[:15]:
-        ratio = _pick(h, "持股比例", "ratio", "占比")
+        ratio = _pick(h, "shareHoldingRatio", "持股比例", "ratio", "占比")
         sub = _pick(h, "认缴金额", "subscriptionDetail", "认缴", "认缴/实缴")
         if isinstance(sub, dict):
             sub = sub.get("amount") or sub.get("value")
         paid = _pick(h, "实缴金额", "payAmount", "实缴", "paidAmount", "认缴/实缴")
+        share_holding = h.get("shareHolding") if isinstance(h, Mapping) else None
+        sub_txt = _amount_text(sub) if sub not in (None, "", "-") else (_share_count_text(share_holding) if share_holding not in (None, "", "-") else "-")
         rows.append(
             {
                 "股东名称": str(
                     _pick(h, "股东名称", "name", "名称", "holderName") or "-"
                 ),
                 "持股比例": format_source_ratio(ratio),
-                "认缴金额": _amount_text(sub),
+                "认缴金额": sub_txt,
                 "实缴金额": _amount_text(paid),
                 "股东类型": str(
-                    _pick(h, "股东类型", "holderType", "entityType") or "-"
+                    _pick(h, "股东类型", "shareHoldingType", "holderType", "entityType") or "-"
                 ),
             }
         )
@@ -808,12 +833,17 @@ def _specialty_score_rows(scores: Mapping[str, Any]) -> List[Dict[str, Any]]:
 # Verdict
 # --------------------------------------------------------------------------- #
 def build_verdict(data: Mapping[str, Any], scores: Mapping[str, Any]) -> Dict[str, Any]:
-    """全维度综合画像结论: 综合判定 + 关键关注点."""
+    """全维度综合画像结论: 综合判定 + 关键关注点（结合当前存续/近12月 vs 历史已结双轨分层）."""
     risk = _risk(data)
+    lit_sum = _litigation_summary(data)
+    dual = data.get("risk_dual_track") if isinstance(data.get("risk_dual_track"), Mapping) else {}
+    dims = dual.get("dimensions") if isinstance(dual.get("dimensions"), Mapping) else {}
     concerns: List[str] = []
     blockers: List[str] = []
 
-    n_vio = len(risk.get("serious_violations") or [])
+    n_vio = risk.get("serious_violations_total") if risk.get("serious_violations_total") is not None else len(risk.get("serious_violations") or [])
+    n_bk = risk.get("bankruptcy_total") if risk.get("bankruptcy_total") is not None else len(risk.get("bankruptcy") or [])
+    n_ed = _i(lit_sum.get("dishonest")) or 0
     n_res = (
         risk.get("restrictions_total")
         if risk.get("restrictions_total") is not None
@@ -827,19 +857,55 @@ def build_verdict(data: Mapping[str, Any], scores: Mapping[str, Any]) -> Dict[st
         if risk.get("anomalies_total") is not None
         else len(risk.get("anomalies") or [])
     )
+    n_tax = risk.get("tax_arrears_total") if risk.get("tax_arrears_total") is not None else len(risk.get("tax_arrears") or [])
     risk_level_text = str(risk.get("level") or "")
+
+    # Active vs historical breakdown from dual-track
+    anom_cur = int((dims.get("anomalies") or {}).get("current") or 0) if isinstance(dims.get("anomalies"), Mapping) else n_ano
+    pen_cur = int((dims.get("penalties") or {}).get("current") or 0) if isinstance(dims.get("penalties"), Mapping) else n_pen
+    hear_cur = int((dims.get("court_hearings") or {}).get("current") or 0) if isinstance(dims.get("court_hearings"), Mapping) else 0
+    hear_hist = int((dims.get("court_hearings") or {}).get("historical") or 0) if isinstance(dims.get("court_hearings"), Mapping) else 0
+    enf_cur = int((dims.get("enforcement") or {}).get("current") or 0) if isinstance(dims.get("enforcement"), Mapping) else 0
+    enf_tot = _i(lit_sum.get("executed")) or 0
 
     if n_vio:
         blockers.append(f"严重违法记录 {n_vio} 条")
+    if n_ed:
+        blockers.append(f"当前失信被执行人 {n_ed} 条")
     if n_res:
         blockers.append(f"限制高消费记录 {n_res} 条")
-    if n_pen >= 3:
-        concerns.append(f"行政处罚 {n_pen} 条")
-    if n_ano:
-        concerns.append(f"经营异常 {n_ano} 条")
+    if n_bk:
+        blockers.append(f"破产重整记录 {n_bk} 条")
+    if anom_cur > 0:
+        concerns.append(f"当前在列/近12月经营异常 {anom_cur} 条")
+    elif n_ano > 0:
+        concerns.append(f"历史已移出经营异常 {n_ano} 条")
+    if pen_cur >= 2:
+        concerns.append(f"近12月行政处罚 {pen_cur} 条")
+    elif n_pen >= 1:
+        concerns.append(f"行政处罚 {n_pen} 条（{'近12月' if pen_cur else '历史'}）")
+    if n_tax > 0:
+        concerns.append(f"欠税公告 {n_tax} 条")
+    if enf_cur >= 10:
+        blockers.append(f"近12月高频被执行 {enf_cur} 条（累计 {enf_tot} 条）")
+    elif enf_cur > 0:
+        concerns.append(f"近12月新增被执行 {enf_cur} 条（累计 {enf_tot} 条，历史 {max(0, enf_tot - enf_cur)} 条）")
+    elif enf_tot > 0:
+        concerns.append(f"历史被执行记录 {enf_tot} 条（近12月无新增）")
+
     hearings = _i(risk.get("court_hearings_total"))
+    is_low_risk_clean_redline = (
+        n_vio == 0 and n_ed == 0 and n_res == 0 and n_bk == 0 and anom_cur == 0
+        and ("低" in risk_level_text)
+        and (hear_cur < 25)
+    )
     if hearings is not None and hearings >= 100:
-        blockers.append(f"开庭公告 {hearings} 条，需人工司法核验")
+        if is_low_risk_clean_redline:
+            concerns.append(
+                f"累计开庭公告 {hearings} 条（零失信限高；样本近12月 {hear_cur} 条 vs 历史 {hear_hist} 条）"
+            )
+        else:
+            blockers.append(f"开庭公告 {hearings} 条，需人工司法核验")
     elif hearings:
         concerns.append(f"开庭公告 {hearings} 条")
     if risk_level_text:
@@ -860,7 +926,7 @@ def build_verdict(data: Mapping[str, Any], scores: Mapping[str, Any]) -> Dict[st
         evidence_note = (
             "、".join((blockers + concerns)[:4]) or "主体确认、关键域或工具调用证据不足"
         )
-        summary = f"评级门禁未满足，不予综合评级。需核验：{evidence_note}。"
+        summary = f"综合评级暂缓，需核实{evidence_note}。"
     elif blockers:
         level = "需重点关注"
         recommendation = "需重点关注"
@@ -868,7 +934,7 @@ def build_verdict(data: Mapping[str, Any], scores: Mapping[str, Any]) -> Dict[st
     elif avg is not None and avg >= 72 and not concerns:
         level = "多维观察可用"
         recommendation = "多维观察可用"
-        summary = f"已满足主体、司法与最低有效域门禁，多维观察均值 {avg}；本报告不包含同行对比，不作领先性结论。"
+        summary = f"主体已确认，司法记录和主要业务资料已具备，多项观察指标均值为 {avg}；本报告不包含同行对比，不作领先性结论。"
     elif avg is not None and avg >= 55:
         level = "部分维度可用"
         recommendation = "需核验关注项"
@@ -1025,24 +1091,45 @@ def analyze(data: Mapping[str, Any]) -> Dict[str, Any]:
         metrics.append(
             {"label": "融资轮次", "value": str(fin_n), "hint": "历史融资轮次"}
         )
+    rk_tot = _i(_operation(data).get("rankings_total")) or len(_operation(data).get("rankings") or [])
+    if rk_tot:
+        metrics.append(
+            {"label": "权威上榜", "value": str(rk_tot), "hint": "公开权威企业榜单入榜记录数"}
+        )
     # 招聘指标
     cur_hire = _i(_recruitment(data).get("current"))
     if cur_hire is not None:
         metrics.append(
-            {"label": "在招岗位", "value": str(cur_hire), "hint": "招聘活跃度信号"}
+            {"label": "在招岗位", "value": str(cur_hire), "hint": "招聘平台公开数量"}
         )
-    # 风险计数指标
+    # 风险计数指标（独立维度，不跨类加总）
+    lit_sum = _litigation_summary(data)
+    ed_n = _i(lit_sum.get("dishonest")) or 0
+    if ed_n:
+        metrics.append(
+            {"label": "失信被执行人", "value": str(ed_n), "hint": "当前失信被执行人红线记录数"}
+        )
     res_n = _risk(data).get("restrictions_total") or len(
         _risk(data).get("restrictions") or []
     )
     if res_n:
         metrics.append(
-            {"label": "限制高消费", "value": str(res_n), "hint": "被执行限高记录数"}
+            {"label": "限制高消费", "value": str(res_n), "hint": "限制高消费记录数"}
+        )
+    bk_n = _risk(data).get("bankruptcy_total") or len(_risk(data).get("bankruptcy") or [])
+    if bk_n:
+        metrics.append(
+            {"label": "破产重整", "value": str(bk_n), "hint": "破产重整/审查记录数"}
+        )
+    enf_n = _i(lit_sum.get("executed")) or 0
+    if enf_n:
+        metrics.append(
+            {"label": "被执行人", "value": str(enf_n), "hint": "被执行人累计披露条数（时效分层见风险双轨）"}
         )
     hearing_n = _risk(data).get("court_hearings_total")
     if hearing_n:
         metrics.append(
-            {"label": "开庭公告", "value": str(hearing_n), "hint": "诉讼开庭记录总数"}
+            {"label": "开庭公告", "value": str(hearing_n), "hint": "诉讼开庭记录总数（独立计数）"}
         )
     ano_n = _risk(data).get("anomalies_total") or len(
         _risk(data).get("anomalies") or []
