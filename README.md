@@ -100,15 +100,26 @@ python3 full-profile-skill/scripts/verify_gate.py --dir full-profile-skill/outpu
 - `企业经营与风险核查台账_<企业>.xlsx` 为 6–7 张分主题工作表，包含融资明细、司法风险和需补查的记录。
 - `data.json` 保留结构化分析与范围，含 `data_insights`、`risk_dual_track` 与 `quality_report`。
 
+### 快速查看示例交付物
+
+全部业务场景示例成品已整理在 [examples/README.md](examples/README.md)，点击下方链接可直接快速查看：
+
+| 示例场景 | 模式 | 快速查看 |
+| --- | --- | --- |
+| 恒大地产集团有限公司 企业综合画像报告 | `enterprise` | [HTML](examples/full_evergrande/企业经营与风险概览_恒大地产集团有限公司.html) · [PPT](examples/full_evergrande/企业经营与风险分析报告_恒大地产集团有限公司.pptx) · [Excel](examples/full_evergrande/企业经营与风险核查台账_恒大地产集团有限公司.xlsx) · [JSON](examples/full_evergrande/data.json) · [说明](examples/full_evergrande/README.md) |
+| 深圳迈瑞生物医疗电子股份有限公司 企业综合画像报告 | `enterprise` | [HTML](examples/full_mindray/企业经营与风险概览_深圳迈瑞生物医疗电子股份有限公司.html) · [PPT](examples/full_mindray/企业经营与风险分析报告_深圳迈瑞生物医疗电子股份有限公司.pptx) · [Excel](examples/full_mindray/企业经营与风险核查台账_深圳迈瑞生物医疗电子股份有限公司.xlsx) · [JSON](examples/full_mindray/data.json) · [说明](examples/full_mindray/README.md) |
+
 ## 目录结构与延伸阅读
 
 ```text
 full-profile-skill/
 ├── README.md                      # 安装、配置与使用指南
+├── PRODUCT_README.md              # 面向业务用户的产品介绍与场景说明
 ├── SKILL.md                       # 智能体使用契约、场景路由与写作规范
 ├── requirements.txt               # 本 Skill 独立运行依赖
 ├── agents/openai.yaml             # 智能体元数据定义
 ├── assets/config.example.json     # 脱敏示例配置
+├── examples/                      # 业务场景示例交付物与说明（见 examples/README.md）
 ├── references/
 │   ├── deliverable-spec.md        # 交付物规格说明
 │   ├── dimension-matrix.md        # 维度矩阵
@@ -123,6 +134,8 @@ full-profile-skill/
 ```
 
 - [使用流程、意图路由与执行契约（SKILL.md）](SKILL.md)
+- [产品介绍与业务场景说明（PRODUCT_README.md）](PRODUCT_README.md)
+- [业务场景示例交付物总览（examples/README.md）](examples/README.md)
 - [交付物规格说明（`full-profile-skill`）](references/deliverable-spec.md)
 - [维度矩阵](references/dimension-matrix.md)
 - [证据评分模型](references/evidence-scoring.md)

@@ -84,6 +84,13 @@
 | 正常经营企业综合背调与汇报 | HTML 交互看板 + PPT 汇报 + Excel 台账 + JSON 数据 | 研发与招采交叉印证、权威榜单、近期与历史涉诉区分及关联方协同 |
 | 高风险主体司法底色核查 | HTML 交互看板 + PPT 汇报 + Excel 台账 + JSON 数据 | 失信/限高/破产重整等当前红线前置、近 12 个月新增态势与子公司传导 |
 
+**快速查看示例交付物**（更多说明见 [示例总览](examples/README.md)）：
+
+| 示例场景 | 快速查看 |
+| --- | --- |
+| 恒大地产集团有限公司 企业综合画像报告 | [HTML](examples/full_evergrande/企业经营与风险概览_恒大地产集团有限公司.html) · [PPT](examples/full_evergrande/企业经营与风险分析报告_恒大地产集团有限公司.pptx) · [Excel](examples/full_evergrande/企业经营与风险核查台账_恒大地产集团有限公司.xlsx) · [JSON](examples/full_evergrande/data.json) · [说明](examples/full_evergrande/README.md) |
+| 深圳迈瑞生物医疗电子股份有限公司 企业综合画像报告 | [HTML](examples/full_mindray/企业经营与风险概览_深圳迈瑞生物医疗电子股份有限公司.html) · [PPT](examples/full_mindray/企业经营与风险分析报告_深圳迈瑞生物医疗电子股份有限公司.pptx) · [Excel](examples/full_mindray/企业经营与风险核查台账_深圳迈瑞生物医疗电子股份有限公司.xlsx) · [JSON](examples/full_mindray/data.json) · [说明](examples/full_mindray/README.md) |
+
 ## 💡 使用数据时，请留意
 
 - **累计披露与近期明细分开阅读。** 各司法类别独立计数，同一纠纷可能跨类别出现；报告分别标明累计披露总量、近 12 个月明细及历史记录，避免混淆时效。

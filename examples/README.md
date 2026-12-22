@@ -1,17 +1,15 @@
-# full-profile-skill：已验收示例
+# full-profile-skill：业务场景示例交付物
 
-本目录只展示 **5 个完全通过的真实正向场景**（最低要求4例）。
+本目录与 [README.md](../README.md)、[PRODUCT_README.md](../PRODUCT_README.md) 中的业务场景一一对应，提供可直接打开查阅的最新完整交付物组合。
 
-每例均为真实、非空、非缓存调用；技术检查、独立业务检查和离线浏览器检查全部通过。不把空数据、报错处理或仅生成页面计作通过。历史验收记录保留在本地 test-records/；本目录的 HTML/Markdown 由原 JSON 重渲染，不代表重新查询或重新验收。
+| 场景标题 | 模式 | 示例对象 | 快速查看交付物 |
+| --- | --- | --- | --- |
+| [恒大地产集团有限公司 企业综合画像报告](full_evergrande/README.md) | `enterprise` | 恒大地产集团有限公司 | [HTML](full_evergrande/企业经营与风险概览_恒大地产集团有限公司.html) · [PPT](full_evergrande/企业经营与风险分析报告_恒大地产集团有限公司.pptx) · [Excel](full_evergrande/企业经营与风险核查台账_恒大地产集团有限公司.xlsx) · [JSON](full_evergrande/data.json) |
+| [深圳迈瑞生物医疗电子股份有限公司 企业综合画像报告](full_mindray/README.md) | `enterprise` | 深圳迈瑞生物医疗电子股份有限公司 | [HTML](full_mindray/企业经营与风险概览_深圳迈瑞生物医疗电子股份有限公司.html) · [PPT](full_mindray/企业经营与风险分析报告_深圳迈瑞生物医疗电子股份有限公司.pptx) · [Excel](full_mindray/企业经营与风险核查台账_深圳迈瑞生物医疗电子股份有限公司.xlsx) · [JSON](full_mindray/data.json) |
 
-| 场景 | 真实使用需求 | 报告 |
-|---|---|---|
-| [上市科技企业综合画像](01-investment-profile/README.md) | 为宁德时代新能源科技股份有限公司生成工商、风险、经营、创新、品牌、市场、舆情和人才八维画像。 | [HTML](01-investment-profile/report.html) / [MD](01-investment-profile/report.md) / [JSON](01-investment-profile/report.json) |
-| [高风险地产企业全面体检](02-high-risk-profile/README.md) | 对恒大地产集团有限公司做全面体检，重点观察风险、经营和市场活动之间的关系。 | [HTML](02-high-risk-profile/report.html) / [MD](02-high-risk-profile/report.md) / [JSON](02-high-risk-profile/report.json) |
-| [创新品牌企业画像](03-ip-brand-leader/README.md) | 分析华为技术有限公司的专利、商标、经营、市场和人才协同情况。 | [HTML](03-ip-brand-leader/report.html) / [MD](03-ip-brand-leader/report.md) / [JSON](03-ip-brand-leader/report.json) |
-| [人才扩张型企业画像](05-hiring-expansion/README.md) | 对比亚迪股份有限公司做八维画像，重点检查招聘扩张与经营、风险和创新是否匹配。 | [HTML](05-hiring-expansion/report.html) / [MD](05-hiring-expansion/report.md) / [JSON](05-hiring-expansion/report.json) |
-| [平台企业综合画像](07-platform-company/README.md) | 分析京东科技信息技术有限公司的经营、创新、品牌、舆情和招聘信号。 | [HTML](07-platform-company/report.html) / [MD](07-platform-company/report.md) / [JSON](07-platform-company/report.json) |
+## 说明与归档
 
-- [逐例验收结果](results.json) · [业务复核](review.json) · [证据摘要](evidence-index.json)
-- 完整测试记录仅存于本地 test-records/live-replaced-20261027/（仅本地审计用，不随本目录发布），不属于可展示示例。
-- 当前数据与结论限于原查询时点及公开样本；覆盖率不代表准确率或低风险。
+- 场景元数据清单：[scenarios.json](scenarios.json)
+- 以上示例均由实测数据按当前规范离线复编而成；各项指标口径、样本边界及局限详见各场景子目录 `README.md` 与报告文末「口径与边界」。
+- 早期历史验收批次（2026-10-27）原始记录保留在本地 `test-records/live-replaced-20261027/`（仅本地审计留档，不随远端仓库发布）。
+- 若场景包含 HTML 交互看板/报告，支持在浏览器中直接打开、离线交互筛选以及通过打印功能导出 PDF。
