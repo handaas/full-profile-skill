@@ -113,7 +113,7 @@ def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = Fal
         return f"中置信(样本{sample_n}条)", 0.85
     if trunc and sample_n > 0:
         lbl, f, t = trunc[0]
-        return f"样本观察({f}/{t}条，建议扩大分页采样范围)", 0.68
+        return f"样本观察({f}/{t}条，建议扩大记录采集范围)", 0.68
     if sample_n > 0:
         return f"样本观察(样本{sample_n}条)", 0.72
     return "线索观察(待补采)", 0.60
@@ -216,7 +216,7 @@ def _apply_conclusions(
             extra_bits.append(consolidated_limit_note)
         if gate["small_truncated"]:
             lbl, f, t = gate["truncated"][0]
-            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计建议扩大分页采样范围。"
+            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计建议扩大记录采集范围。"
             if "采样边界提示" not in str(caliber.get("limit") or ""):
                 extra_bits.append(gate_txt)
         if extra_bits:

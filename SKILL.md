@@ -38,7 +38,9 @@ python3 <SKILL_DIR>/scripts/verify_gate.py <输出目录>
 常用可选参数：
 - `--max-pages`：分页明细采样页数（上游 `operation_insight_enterprise_rankings` 自动遵循单页 ≤ 10 条上限）。
 - **自适应分页**。省略 `--max-pages` 时，每项明细以 5 页为基础预算。已披露总量稳定且可在补采预算内取全时，默认最多补 2 页。`HANDAAS_TAIL_PAGES` 可设为 0 到 10，0 表示关闭补采。显式 `--max-pages` 始终是严格上限。
-- `--no-deep-probe`：跳过关联企业的司法和招投标核查（关闭后对应章节、工作表与幻灯片自动省略）。
+- `--no-deep-probe`：跳过关联企业的司法和招投标核查（关闭后同步裁剪数据建模、HTML 板块与图表、Excel「关联企业司法与招投标」工作表、PPTX 关联企业页及附录术语表，并由 `verify_gate.py` 强制零残留校验）。
+
+> **输出目录隔离提示**：`<输出目录>` 仅存放 V3 标准成品（`build_deliverables.py` 会清理且 `verify_gate.py` 会拦截目录内任何 `.md`/`.pdf`/`.docx`）。若用户任务额外要求将完整回应或自检结论写入 Markdown 文件，请写入 `<输出目录>` 之外的指定路径，并在 `verify_gate.py` 通过后原样引用其 JSON 结论。
 
 ## 三、最终交付物清单（V3 统一规范）
 

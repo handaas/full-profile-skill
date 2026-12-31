@@ -122,7 +122,7 @@ def _review_copy(value: Any) -> Any:
             "上游当前值与近三月值相同，两个时间窗口不可区分；不能视为两次独立招聘信号",
             "公开资料显示，当前与近3个月的招聘数量相同，两段记录是否重合有待核实。",
         ),
-        ("关联方数量（风险传导面）", "对外投资关联企业数量"),
+        ("关联方数量（风险传导面）", "对外投资被投企业数量"),
         ("（时效分层见风险双轨）", "（近期和历史记录见风险与司法核验表）"),
         ("当前失信被执行人红线记录数", "当前失信被执行人记录数"),
         ("实质红线风险", "重点司法风险"),
@@ -163,9 +163,9 @@ def build_full_workbook(payload: Mapping[str, Any], output_path: str | pathlib.P
     model = core.get("full_profile") or build_full_profile_model(payload, dry_run=dry_run)
     forensics = core.get("fullprof_forensics")
     deep_on = bool(
-        forensics.get("deep_probe_enabled")
-        if isinstance(forensics, Mapping) and "deep_probe_enabled" in forensics
-        else en.get("deep_probe_enabled", True)
+        en.get("deep_probe_enabled")
+        if "deep_probe_enabled" in en
+        else (forensics.get("deep_probe_enabled", True) if isinstance(forensics, Mapping) else True)
     )
     if not isinstance(forensics, Mapping):
         forensics = build_fullprof_forensics(payload, model=model, dry_run=dry_run, deep_probe_enabled=deep_on)

@@ -175,6 +175,38 @@ def _clean_v2_bundle(payload: Mapping[str, Any]) -> Dict[str, Any]:
     ds = out.setdefault("data_source", {})
     ds.pop("semantic_review", None)
     ds.setdefault("scenario_mode", "enterprise")
+    core = out.get("core_analysis") if isinstance(out.get("core_analysis"), dict) else {}
+    en = ds.get("enabled_modules") if isinstance(ds.get("enabled_modules"), Mapping) else {}
+    ff = core.get("fullprof_forensics") if isinstance(core.get("fullprof_forensics"), dict) else None
+    deep_on = bool(
+        en.get("deep_probe_enabled")
+        if "deep_probe_enabled" in en
+        else (ff.get("deep_probe_enabled", True) if ff is not None else True)
+    )
+    if not deep_on:
+        _aff_kws = ("关联企业", "关联主体", "集团子公司", "集团传导", "集团商业协同", "集团关联主体", "关联方风险传导")
+        if ff is not None:
+            ff["deep_probe_enabled"] = False
+            ff["group_probe"] = {"probed_affiliates": 0, "contagion_alerts": 0, "synergy_active": 0, "affiliate_rows": [], "errors": []}
+            if isinstance(ff.get("summary_kpis"), dict):
+                ff["summary_kpis"]["probed_affiliates"] = 0
+                ff["summary_kpis"]["contagion_alerts"] = 0
+                ff["summary_kpis"]["synergy_active"] = 0
+            for lk in ("consistency_checks", "key_highlights", "watch_alerts", "synthesized_conclusions"):
+                if isinstance(ff.get(lk), list):
+                    ff[lk] = [x for x in ff[lk] if not any(kw in str(x) for kw in _aff_kws)]
+        for rr in (out.get("representative_records") or []):
+            if isinstance(rr, dict) and isinstance(rr.get("关键记录"), str) and "关联企业" in rr["关键记录"]:
+                rr["关键记录"] = rr["关键记录"].replace("关联企业", "被投企业")
+        fp = core.get("full_profile") if isinstance(core.get("full_profile"), dict) else None
+        if fp is not None and isinstance(fp.get("rep_records"), list):
+            for rr in fp["rep_records"]:
+                if isinstance(rr, dict) and isinstance(rr.get("关键记录"), str) and "关联企业" in rr["关键记录"]:
+                    rr["关键记录"] = rr["关键记录"].replace("关联企业", "被投企业")
+        if isinstance(out.get("executive_summary"), list):
+            out["executive_summary"] = [x for x in out["executive_summary"] if not any(kw in str(x) for kw in _aff_kws)]
+        if isinstance(out.get("insights"), list):
+            out["insights"] = [x for x in out["insights"] if not any(kw in str(x) for kw in _aff_kws)]
     for k in ("abstract", "summary"):
         if out.get(k):
             out[k] = sanitize_scope_copy(out[k])

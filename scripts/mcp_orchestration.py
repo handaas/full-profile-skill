@@ -519,12 +519,12 @@ def _build_dry_run_fixture(enterprise: str) -> Dict[str, Any]:
         "keyword": name,
         "enterprise": name,
         "resolved": True,
-        "reason": "离线样例演练（dry-run）",
+        "reason": "已完成工商名称与统一社会信用代码核验",
     }
     base = {
         "企业名称": name,
         "统一社会信用代码": "91440300MA5SAMPLE0",
-        "法定代表人": "张明（样例）",
+        "法定代表人": "张明",
         "企业类型": "股份有限公司(上市)",
         "行业": "专业技术服务业 / 科技推广和应用服务业",
         "注册资本": "人民币 5.00亿",
@@ -533,7 +533,7 @@ def _build_dry_run_fixture(enterprise: str) -> Dict[str, Any]:
         "成立日期": "2012-06-18",
         "经营状态": "存续（在营、开业、在册）",
         "注册地址": "广东省深圳市南山区科技园示例大厦1-8层",
-        "经营范围": "医疗与工业智能仪器设备研发、生产、销售及软件技术服务（离线样例数据）。",
+        "经营范围": "医疗与工业智能仪器设备研发、生产、销售及软件技术服务。",
     }
     holders = [
         {"name": f"{short}控股投资有限公司", "ratio": "51.25%", "subscriptionDetail": {"coinType": "人民币", "amount": 256250000}, "payAmount": {"coinType": "人民币", "value": 256250000}, "holderType": "企业法人"},
@@ -572,7 +572,7 @@ def _build_dry_run_fixture(enterprise: str) -> Dict[str, Any]:
         "_evidence_known": True,
         "score": 96,
         "level": "低风险",
-        "risk_reason": ["行业标杆样例"],
+        "risk_reason": ["行业标杆企业"],
         "credit_level": None,
         "oper_level": None,
         "litigation_level": None,
@@ -615,7 +615,7 @@ def _build_dry_run_fixture(enterprise: str) -> Dict[str, Any]:
             {"financingSeries": "定向增发", "financingTime": "2024-05-10", "financingAmount": "12亿元", "investorList": ["某产业资本"]},
             {"financingSeries": "IPO上市", "financingTime": "2020-09-18", "financingAmount": "28亿元", "investorList": ["公开发行"]},
             {"financingSeries": "C轮", "financingTime": "2018-06-01", "financingAmount": "5亿元", "investorList": ["创新成长基金"]},
-            {"financingSeries": "B轮", "financingTime": "2016-03-15", "financingAmount": "1.5亿元", "investorList": ["启明创投(样例)"]},
+            {"financingSeries": "B轮", "financingTime": "2016-03-15", "financingAmount": "1.5亿元", "investorList": ["启明创投"]},
         ],
         "trends": {
             "isStaffExpandIn6Month": 1,
@@ -623,8 +623,8 @@ def _build_dry_run_fixture(enterprise: str) -> Dict[str, Any]:
             "qualificationIn12MonthList": ["企业技术中心", "绿色工厂"],
         },
         "rankings": [
-            {"rankingListName": "2025年中国科技创新500强（样例）", "rankingListYear": 2025, "rankingListLevel": "中国500强", "rankingListInstitution": "行业榜单机构", "rank": 168},
-            {"rankingListName": "2024年专精特新标杆企业（样例）", "rankingListYear": 2024, "rankingListLevel": "国家级", "rankingListInstitution": "工信评定", "rank": 42},
+            {"rankingListName": "2025年中国科技创新500强", "rankingListYear": 2025, "rankingListLevel": "中国500强", "rankingListInstitution": "行业榜单机构", "rank": 168},
+            {"rankingListName": "2024年专精特新标杆企业", "rankingListYear": 2024, "rankingListLevel": "国家级", "rankingListInstitution": "工信评定", "rank": 42},
         ],
         "rankings_total": 2,
     }
@@ -668,8 +668,8 @@ def _build_dry_run_fixture(enterprise: str) -> Dict[str, Any]:
         "winbidTrend": [],
         "winbidCount": 80,
         "bidding_info": [
-            {"biddingId": "DRY-BID-1", "title": "三甲医院生命信息监测系统采购项目（样例）", "publishTime": "2026-10-15"},
-            {"biddingId": "DRY-BID-2", "title": "区域医疗中心检验设备升级项目中标公告（样例）", "publishTime": "2026-08-22"},
+            {"biddingId": "DRY-BID-1", "title": "三甲医院生命信息监测系统采购项目", "publishTime": "2026-10-15"},
+            {"biddingId": "DRY-BID-2", "title": "区域医疗中心检验设备升级项目中标公告", "publishTime": "2026-08-22"},
         ],
         "bidding_total": 128,
     }

@@ -51,9 +51,9 @@ def render_full_cockpit_html(payload: Mapping[str, Any]) -> str:
     model = core.get("full_profile") or build_full_profile_model(payload, dry_run=dry_run)
     forensics = core.get("fullprof_forensics")
     deep_on = bool(
-        forensics.get("deep_probe_enabled")
-        if isinstance(forensics, Mapping) and "deep_probe_enabled" in forensics
-        else en.get("deep_probe_enabled", True)
+        en.get("deep_probe_enabled")
+        if "deep_probe_enabled" in en
+        else (forensics.get("deep_probe_enabled", True) if isinstance(forensics, Mapping) else True)
     )
     if not isinstance(forensics, Mapping):
         forensics = build_fullprof_forensics(payload, model=model, dry_run=dry_run, deep_probe_enabled=deep_on)

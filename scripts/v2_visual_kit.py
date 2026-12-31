@@ -26,6 +26,25 @@ DOMAIN_GLOSSARY: List[Tuple[str, str]] = [
     ('负面报道', '单列负面报道条数，核查时查阅原文并确认主体、时间和事项。'),
 ]
 
+
+def _is_deep_probe_disabled(payload: Mapping[str, Any] | None) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+    ds = payload.get("data_source") if isinstance(payload.get("data_source"), Mapping) else {}
+    en = ds.get("enabled_modules") if isinstance(ds.get("enabled_modules"), Mapping) else {}
+    ca = payload.get("core_analysis") if isinstance(payload.get("core_analysis"), Mapping) else {}
+    fo = ca.get("fullprof_forensics") if isinstance(ca.get("fullprof_forensics"), Mapping) else {}
+    deep_on = en.get("deep_probe_enabled") if "deep_probe_enabled" in en else fo.get("deep_probe_enabled", True)
+    return deep_on is False
+
+
+def get_domain_glossary(payload: Mapping[str, Any] | None = None) -> List[Tuple[str, str]]:
+    """Return switch-aware domain glossary, omitting '关联企业核查' when deep_probe_enabled=False."""
+    items = list(DOMAIN_GLOSSARY)
+    if _is_deep_probe_disabled(payload):
+        items = [(t, d) for t, d in items if t != '关联企业核查' and '关联企业' not in t]
+    return items
+
 _LEGACY_COPY_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (
         "明细含未完整采集的来源，数量与范围详见查询口径；不能据此推断总体。",
@@ -99,6 +118,7 @@ _SKILL_META_PATTERNS = (
     (re.compile(r"[（(]--max-pages\s*\d+[）)]", re.I), ""),
     (re.compile(r"(?:可提高|请使用|可通过)\s*--max-pages(?:\s*\d+|\s*参数)?(?:\s*或更高预算)?(?:\s*扩展)?", re.I), "可按需补充核验"),
     (re.compile(r"--max-pages(?:\s*\d+)?", re.I), "分页采样范围"),
+    (re.compile(r"接口未返回阈值/方向说明"), "公开记录未披露阈值或方向说明"),
     (re.compile(r"（(?:招投标市场关键词检索模式|企业主体全维度分析模式)）"), ""),
     (re.compile(r"跨\s*risk-(?:mcp|公开数据源)\s*与\s*bidding-(?:mcp|公开数据源)\s*穿透", re.I), "通过司法风控与招投标多维关联核查"),
     (re.compile(r"(?<![A-Za-z0-9-])L[1-4]\s*/\s*L[1-4]\s*"), ""),
@@ -605,7 +625,7 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
 
     gloss_items = "".join(
         f'<div class="bv-gloss-item"><div class="bv-gloss-term">{_esc(term)}</div><div class="bv-gloss-def">{_esc(defn)}</div></div>'
-        for term, defn in DOMAIN_GLOSSARY
+        for term, defn in get_domain_glossary(payload)
     )
     bottom_html = (
         '<section class="v2-sec" id="v2-glossary">'
@@ -691,7 +711,7 @@ def _render_risk_dual_section_html(payload: Mapping[str, Any]) -> str:
 def _apply_flow_safe(_d: str, _payload: Mapping[str, Any]) -> str:
     try:
         from report_layout_flow import apply_institutional_html_flow as _af
-        return _af(_d, _payload, fallback_glossary=DOMAIN_GLOSSARY)
+        return _af(_d, _payload, fallback_glossary=get_domain_glossary(_payload))
     except Exception:
         return _d
 
@@ -763,7 +783,7 @@ def enhance_flagship_html(raw_html: str, payload: Mapping[str, Any]) -> str:
 
     try:
         from report_layout_flow import apply_institutional_html_flow as _apply_flow
-        doc = _apply_flow(doc, payload, fallback_glossary=DOMAIN_GLOSSARY)
+        doc = _apply_flow(doc, payload, fallback_glossary=get_domain_glossary(payload))
     except Exception:
         pass
     return _apply_flow_safe(doc, payload)
@@ -840,7 +860,7 @@ def render_domain_brief_md(payload: Mapping[str, Any]) -> str:
     for it in hyg["findings"]:
         lines.append(f"- **{it.get('问题类型', '-')}**：{highlight_conclusion_markdown(it.get('发现情况', '-'))} → 处理方式：{highlight_conclusion_markdown(it.get('处理方式', '-'))}")
     lines.extend(["", "## 七、指标口径与专业术语注释", ""])
-    for term, defn in DOMAIN_GLOSSARY:
+    for term, defn in get_domain_glossary(payload):
         lines.append(f"- **{term}**：{defn}")
     lines.extend([
         "",

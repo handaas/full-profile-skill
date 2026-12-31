@@ -997,7 +997,7 @@ def analyze(data: Mapping[str, Any]) -> Dict[str, Any]:
             {
                 "label": "对外投资",
                 "value": str(inv_n),
-                "hint": "关联方数量（风险传导面）",
+                "hint": "对外投资被投企业数量",
             }
         )
     if scores.get("average") is not None:
@@ -1174,9 +1174,9 @@ def analyze(data: Mapping[str, Any]) -> Dict[str, Any]:
         section_specs.append(
             {
                 "key": "fp_investments",
-                "title": "对外投资清单（关联方敞口）",
+                "title": "对外投资清单",
                 "kind": "table",
-                "note": f"报告总量 {_risk(data).get('investments_total') or len(_investments(data))} 家，当前列表展示 {min(len(_investments(data)), 15)} 家；仅表示关联暴露面，未核验关联方风险传导",
+                "note": f"报告总量 {_risk(data).get('investments_total') or len(_investments(data))} 家，当前列表展示 {min(len(_investments(data)), 15)} 家",
                 "columns": [
                     ("被投资企业", "被投资企业"),
                     ("持股比例", "持股比例"),

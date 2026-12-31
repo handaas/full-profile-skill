@@ -400,12 +400,16 @@ def build_full_deck(
     ds = payload.get("data_source") or {}
     dry_run = bool(ds.get("dry_run"))
     model = core.get("full_profile") or build_full_profile_model(payload, dry_run=dry_run)
+    en = ds.get("enabled_modules") or {}
     forensics = core.get("fullprof_forensics")
+    deep = bool(
+        en.get("deep_probe_enabled")
+        if "deep_probe_enabled" in en
+        else (forensics.get("deep_probe_enabled", True) if isinstance(forensics, Mapping) else True)
+    )
     if not isinstance(forensics, Mapping):
-        enabled = (ds.get("enabled_modules") or {}).get("deep_probe_enabled", True)
-        forensics = build_fullprof_forensics(payload, model=model, dry_run=dry_run, deep_probe_enabled=bool(enabled))
-    group = forensics.get("group_probe") or {}
-    deep = bool(forensics.get("deep_probe_enabled"))
+        forensics = build_fullprof_forensics(payload, model=model, dry_run=dry_run, deep_probe_enabled=deep)
+    group = (forensics.get("group_probe") or {}) if deep else {}
     blockers = (model.get("verdict") or {}).get("blockers") or []
     judicial = bool(blockers)
     theme = JUDICIAL if judicial else OPERATING

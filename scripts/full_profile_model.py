@@ -54,6 +54,12 @@ def build_full_profile_model(payload: Mapping[str, Any], *, dry_run: bool = Fals
     metrics = [dict(m) for m in (payload.get("metrics") or []) if isinstance(m, Mapping)]
     insights = [dict(i) for i in (payload.get("insights") or []) if isinstance(i, Mapping)]
     rep_records = [dict(r) for r in (payload.get("representative_records") or []) if isinstance(r, Mapping)]
+    en = ds.get("enabled_modules") if isinstance(ds.get("enabled_modules"), Mapping) else {}
+    deep_on = bool(en.get("deep_probe_enabled", True))
+    if not deep_on:
+        for rr in rep_records:
+            if isinstance(rr.get("关键记录"), str) and "关联企业" in rr["关键记录"]:
+                rr["关键记录"] = rr["关键记录"].replace("关联企业", "被投企业")
 
     sections = [dict(s) for s in (core.get("sections") or []) if isinstance(s, Mapping)]
     base_kv = _kv_list(core.get("fp_base"))
@@ -125,7 +131,7 @@ def build_full_profile_model(payload: Mapping[str, Any], *, dry_run: bool = Fals
     if ds.get("errors") or ds.get("tool_errors"):
         disclosures.append("存在未成功返回上游数据源，对应维度标示为缺口。")
     if dry_run or ds.get("dry_run"):
-        disclosures.append("当前为 dry-run 模式，使用本地缓存/示例骨架生成交付物用于结构验收。")
+        disclosures.append("当前为离线样例演练数据，仅用于演示报告结构与交付样式。")
 
     return {
         "subject_name": subject_name,

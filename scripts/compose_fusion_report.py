@@ -69,7 +69,15 @@ def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> Lis
     core = payload.setdefault("core_analysis", {})
     if "full_profile" not in core:
         core["full_profile"] = build_full_profile_model(payload, dry_run=bool(ds.get("dry_run")))
-    if "fullprof_forensics" not in core:
+    if "fullprof_forensics" not in core or (
+        not deep_on
+        and isinstance(core.get("fullprof_forensics"), dict)
+        and (
+            core["fullprof_forensics"].get("deep_probe_enabled")
+            or ((core["fullprof_forensics"].get("group_probe") or {}).get("affiliate_rows"))
+            or ((core["fullprof_forensics"].get("group_probe") or {}).get("probed_affiliates"))
+        )
+    ):
         core["fullprof_forensics"] = build_fullprof_forensics(
             payload, model=core["full_profile"], dry_run=bool(ds.get("dry_run")), deep_probe_enabled=deep_on
         )

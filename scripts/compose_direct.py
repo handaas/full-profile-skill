@@ -567,7 +567,7 @@ def apply_content_review(
     for metric in reviewed.get("metrics") or []:
         if metric.get("label") == "上游风险评分":
             metric["hint"] = (
-                "上游原始评分；接口未返回阈值/方向说明，"
+                "上游原始评分；来源未说明阈值或方向，"
                 "存在司法暴露时不得解读为低风险"
             )
     for record in reviewed.get("representative_records") or []:
@@ -1072,7 +1072,7 @@ def build_direct_payload(
     rep_records: List[Dict[str, str]] = []
     inv_total = _risk(data).get("investments_total") or len(_investments(data))
     if inv_total:
-        rep_records.append({"维度": "对外投资", "关键记录": f"{inv_total} 家关联企业"})
+        rep_records.append({"维度": "对外投资", "关键记录": f"对外投资 {inv_total} 家被投企业"})
     ls = xa._litigation_summary(data)
     if ls["executed"]:
         rep_records.append(

@@ -34,8 +34,28 @@ _VISIBLE_SKILL_META_RE = re.compile(
     r"|\b[a-z]+(?:-[a-z]+)+-skill\b|本\s*Skill|专项\s*Skill"
     r"|--max-pages|--deep-probe|--sweep-top|--competitors|--discover-peers|china-geo\.json|无外链\s*CDN|回归审查工具"
     r"|出版级|旗舰级|驾驶舱|跨源核验|跨源穿透|抓手|心智|打法|按需模块直隐"
+    r"|公开接口(?:返回|不返回|不覆盖|原始)|接口返回|上游接口|未调用[^\n，。；]{0,16}接口"
+    r"|扩展接口|静态接口记录|登记接口返回|名录接口|接口未返回"
     r"|(?<![A-Za-z0-9-])L[1-4](?![A-Za-z0-9-]))",
     re.I,
+)
+
+_DRY_BODY_BADGE_RE = re.compile(
+    r"(?:【样例(?:演练)?[^】]*】|[（(]样例(?:演练|数据|控股子公司|子公司|关联方)?[）)]|[（(]离线样例[^）)]*[）)]|\[样例\])"
+)
+
+_DISABLED_DEEP_PHRASES = (
+    "关联企业核查",
+    "关联企业司法",
+    "关联企业的司法与招投标",
+    "关联企业招投标",
+    "关联主体司法",
+    "集团子公司核查",
+    "集团子公司传导",
+    "集团关联主体",
+    "集团传导提示",
+    "集团商业协同",
+    "查询覆盖",
 )
 
 _VISIBLE_TIER_LEAK_RE = re.compile(
@@ -110,7 +130,101 @@ def _find_visible_tier_leaks(text: str) -> List[str]:
 def _strip_html_for_text(html_txt: str) -> str:
     cleaned = re.sub(r"<script\b[^>]*>.*?</script>", " ", html_txt, flags=re.S | re.I)
     cleaned = re.sub(r"<style\b[^>]*>.*?</style>", " ", cleaned, flags=re.S | re.I)
-    return re.sub(r"<[^>]+>", " ", cleaned)
+    return unescape(re.sub(r"<[^>]+>", " ", cleaned))
+
+
+def _mask_raw_fp_titles(text: str, data: Dict[str, Any]) -> str:
+    """Mask verbatim upstream investment/shareholder/ranking/hearing titles before disabled-module scans."""
+    if not text or not data:
+        return text
+    core = data.get("core_analysis") or {}
+    fp = core.get("full_profile") if isinstance(core.get("full_profile"), dict) else {}
+    tokens: set[str] = set()
+    for row in (fp.get("investments") or []) + (fp.get("shareholders") or []) + (fp.get("rankings") or []) + (fp.get("hearings") or []):
+        if isinstance(row, dict):
+            for v in row.values():
+                if isinstance(v, str) and len(v.strip()) >= 4:
+                    tokens.add(v.strip())
+    masked = text
+    for t in sorted(tokens, key=len, reverse=True):
+        if t in masked:
+            masked = masked.replace(t, " ")
+    return masked
+
+
+def _scan_json_for_body_badges(obj: Any, path: str, hits: List[str]) -> None:
+    if len(hits) >= 4:
+        return
+    if isinstance(obj, str):
+        m = _DRY_BODY_BADGE_RE.search(obj)
+        if m:
+            hits.append(f"{path}:{m.group(0)}")
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            _scan_json_for_body_badges(v, f"{path}[{i}]", hits)
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            _scan_json_for_body_badges(v, f"{path}.{k}" if path else str(k), hits)
+
+
+def _check_module_switch_and_sample_hygiene(
+    data: Dict[str, Any],
+    *,
+    html_text: str,
+    pptx_text: str,
+    xlsx_text: str,
+    xlsx_sheets: List[str],
+    errors: List[str],
+    checks: Dict[str, Any],
+) -> None:
+    """Enforce zero disabled-module residue and dry-run sample-vs-fact separation across deliverables."""
+    switch_errs: List[str] = []
+    sample_errs: List[str] = []
+    ds = data.get("data_source") or {}
+    core = data.get("core_analysis") or {}
+    ff = core.get("fullprof_forensics") if isinstance(core.get("fullprof_forensics"), dict) else {}
+    enabled = ds.get("enabled_modules") if isinstance(ds.get("enabled_modules"), dict) else {}
+
+    # 1. Sample-vs-fact separation (enforced even when dry_run=True)
+    badge_hits: List[str] = []
+    _scan_json_for_body_badges(core, "core_analysis", badge_hits)
+    _scan_json_for_body_badges(data.get("subject"), "subject", badge_hits)
+    _scan_json_for_body_badges(data.get("verdict"), "verdict", badge_hits)
+    _scan_json_for_body_badges(ds.get("data_hygiene"), "data_hygiene", badge_hits)
+    if badge_hits:
+        sample_errs.append(f"data.json 业务记录或主体字段混入样例标签：{'；'.join(badge_hits)}")
+    for label, txt in (("HTML 看板", html_text), ("PPTX 汇报", pptx_text), ("Excel 台账", xlsx_text)):
+        if txt:
+            hits = _find_matches(_DRY_BODY_BADGE_RE, txt)
+            if hits:
+                sample_errs.append(f"{label} 正文/表格残留演练伪业务徽章：{'；'.join(hits)}")
+
+    # 2. Disabled-module zero-residue enforcement (--no-deep-probe)
+    deep_enabled = bool(
+        enabled.get("deep_probe_enabled")
+        if "deep_probe_enabled" in enabled
+        else ff.get("deep_probe_enabled", True)
+    )
+    checks["deep_probe_enabled"] = deep_enabled
+    if not deep_enabled:
+        gp = ff.get("group_probe") if isinstance(ff.get("group_probe"), dict) else {}
+        if gp.get("affiliate_rows") or int(gp.get("probed_affiliates") or 0) > 0:
+            switch_errs.append("data.json 已关闭关联企业核查（--no-deep-probe）但 fullprof_forensics.group_probe 非空")
+        if any("关联企业" in sn for sn in xlsx_sheets):
+            switch_errs.append("Excel 台账已关闭关联企业核查但仍输出「关联企业司法与招投标」工作表")
+        for label, raw_txt in (("HTML 看板", html_text), ("PPTX 汇报", pptx_text), ("Excel 台账", xlsx_text)):
+            if not raw_txt:
+                continue
+            masked_txt = _mask_raw_fp_titles(raw_txt, data)
+            hits = [p for p in _DISABLED_DEEP_PHRASES if p in masked_txt]
+            if hits:
+                switch_errs.append(f"{label} 已关闭关联企业核查但残留关联核查内容：{'、'.join(hits[:5])}")
+
+    checks["module_switch_hygiene_ok"] = len(switch_errs) == 0
+    checks["sample_fact_separation_ok"] = len(sample_errs) == 0
+    for err in switch_errs + sample_errs:
+        if err not in errors:
+            errors.append(err)
 
 
 def _check_html_js_syntax(html_txt: str, errors: List[str], checks: Dict[str, Any]) -> None:
@@ -142,6 +256,7 @@ def _check_cross_file_consistency(
     *,
     html_text: str,
     pptx_text: str,
+    xlsx_text: str = "",
     errors: List[str],
     checks: Dict[str, Any],
 ) -> None:
@@ -152,6 +267,8 @@ def _check_cross_file_consistency(
             errors.append("HTML 看板残留演练占位文本（样例演练），与实采 data.json 不一致")
         if pptx_text and "样例演练" in pptx_text:
             errors.append("PPTX 汇报残留演练占位文本（样例演练），与实采 data.json 不一致")
+        if xlsx_text and "样例演练" in xlsx_text:
+            errors.append("Excel 台账残留演练占位文本（样例演练），与实采 data.json 不一致")
 
     metrics = [m for m in (data.get("metrics") or []) if isinstance(m, dict)]
     checked = 0
@@ -384,12 +501,15 @@ def verify_directory(out_dir: pathlib.Path, *, require_ai_insights: bool = False
         except Exception as exc:
             errors.append(f"PPTX 校验失败：{exc}")
 
+    x_joined = ""
+    xlsx_sheets: List[str] = []
     if xlsx_files:
         try:
             import openpyxl
             wb = openpyxl.load_workbook(xlsx_files[0])
+            xlsx_sheets = list(wb.sheetnames)
             checks["excel_sheets"] = len(wb.sheetnames)
-            checks["excel_sheetnames"] = list(wb.sheetnames)
+            checks["excel_sheetnames"] = xlsx_sheets
             if len(wb.sheetnames) < 6:
                 errors.append(f"Excel 工作表数量不足（当前 {len(wb.sheetnames)} 张，要求 ≥ 6 张）")
             x_parts = list(wb.sheetnames)
@@ -414,11 +534,22 @@ def verify_directory(out_dir: pathlib.Path, *, require_ai_insights: bool = False
         except Exception as exc:
             errors.append(f"Excel 打开校验失败：{exc}")
 
-    if data and (vis_html or p_joined):
+    if data and (vis_html or p_joined or x_joined):
         _check_cross_file_consistency(
             data,
             html_text=vis_html,
             pptx_text=p_joined,
+            xlsx_text=x_joined,
+            errors=errors,
+            checks=checks,
+        )
+    if data:
+        _check_module_switch_and_sample_hygiene(
+            data,
+            html_text=vis_html,
+            pptx_text=p_joined,
+            xlsx_text=x_joined,
+            xlsx_sheets=xlsx_sheets,
             errors=errors,
             checks=checks,
         )
